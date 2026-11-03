@@ -272,6 +272,7 @@ const radios = [...view.contentEl.querySelectorAll<HTMLInputElement>('input[type
 assert.equal(radios.length, 2); assert.equal(radios.filter(r => r.checked).length, 1);
 
 assert.ok(view.contentEl.textContent?.includes('2 questions available'));
+assert.ok(view.contentEl.querySelector('.mq-generation-settings [aria-label="Coding model"]'), 'Quiz menu includes model selection');
 fake.settings.dateFrom = '2026-10-16'; fake.settings.dateTo = '2026-10-14';
 await (view as any).updateCount();
 assert.ok(view.contentEl.textContent?.includes('From must be on or before Through'));
@@ -297,6 +298,9 @@ sidebar.state = {...sessionState, quiz_type: 'multiple-choice', question: mc};
 
 (view as any).render();
 
+assert.ok(view.contentEl.querySelector('.mq-generation-settings [aria-label="Multiple Choice model"]'), 'Model selection remains available after an attempt');
+assert.ok(![...view.contentEl.querySelectorAll('button')].some(b => b.textContent === 'Regenerate question'), 'Attempted questions cannot be regenerated');
+
 const choices = [...view.contentEl.querySelectorAll<HTMLButtonElement>('.mq-choices button')];
 
 assert.equal(choices[0].disabled, true); assert.equal(choices[1].disabled, false);
@@ -310,6 +314,10 @@ mc.completed = true; mc.result = {correct: true, completed: true, correct_answer
 (view as any).render();
 
 assert.ok(view.contentEl.textContent?.includes('Next question in 5'));
+assert.ok(view.contentEl.querySelector('.mq-generation-settings [aria-label="Multiple Choice model"]'), 'Completed questions retain model selection');
+const expandSettings = new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true});
+view.contentEl.querySelector('.mq-generation-settings > summary')!.dispatchEvent(expandSettings);
+assert.equal(expandSettings.defaultPrevented, false, 'Enter on generation settings keeps its native expand/collapse behavior');
 
 assert.ok(view.contentEl.querySelector('.mq-correct')?.textContent?.includes('Beta'));
 
@@ -411,20 +419,95 @@ const modelController: any = {busy: false, state: {question: {type: 'multiple-ch
 renderModelPicker(modelHost, modelPlugin, modelController);
 await new Promise(resolve => setTimeout(resolve, 0));
 const modelSelect = modelHost.querySelector<HTMLSelectElement>('[aria-label="Multiple Choice model"]')!;
-assert.equal(modelSelect.options.length, 2);
+assert.deepEqual([...modelSelect.options].map(option => option.value), ['alpha', 'beta', '__custom__']);
+const generationSection = modelHost.querySelector<HTMLDetailsElement>('.mq-generation-settings')!;
+assert.equal(generationSection.open, false, 'Generation settings start collapsed');
+assert.ok(generationSection.querySelector('[aria-label="Generation source"]'));
+assert.ok(generationSection.querySelector('[aria-label="Multiple Choice model"]'));
+generationSection.open = true; generationSection.dispatchEvent(new Event('toggle'));
+assert.equal(modelPlugin.settings.collapsed['generation-multiple-choice'], false);
 modelSelect.value = 'beta'; modelSelect.dispatchEvent(new Event('change'));
 assert.equal(modelPlugin.settings.quizModels['multiple-choice'], 'beta');
 assert.equal(modelPlugin.settings.ollamaModel, 'alpha');
 [...modelHost.querySelectorAll('button')].find(b => b.textContent === 'Regenerate question')!.click();
 await new Promise(resolve => setTimeout(resolve, 0));
 assert.deepEqual(modelCalls, [{action: 'regenerate', payload: {model: 'beta'}}]);
+const rememberedHost = document.createElement('div');
+renderModelPicker(rememberedHost, modelPlugin);
+assert.equal(rememberedHost.querySelector<HTMLDetailsElement>('details')!.open, true, 'Expansion survives rerender');
+await new Promise(resolve => setTimeout(resolve, 0));
+const offlineMultipleChoiceHost = document.createElement('div');
+modelPlugin.api.call = async () => { throw new Error('Ollama offline'); };
+renderModelPicker(offlineMultipleChoiceHost, modelPlugin, modelController);
+await new Promise(resolve => setTimeout(resolve, 0));
+const offlineSelect = offlineMultipleChoiceHost.querySelector<HTMLSelectElement>('[aria-label="Multiple Choice model"]')!;
+assert.equal(offlineSelect.value, 'beta', 'Saved model is retained when Ollama cannot be reached');
+assert.equal(offlineSelect.disabled, false);
+assert.ok(offlineMultipleChoiceHost.textContent!.includes('Could not load Ollama models'));
+offlineSelect.value = '__custom__'; offlineSelect.dispatchEvent(new Event('change'));
+const manualModel = offlineMultipleChoiceHost.querySelector<HTMLInputElement>('[aria-label="Ollama model name"]')!;
+assert.equal(manualModel.parentElement!.hidden, false);
+manualModel.value = '  llama3.2:latest  '; manualModel.dispatchEvent(new Event('input'));
+assert.equal(modelPlugin.settings.quizModels['multiple-choice'], 'llama3.2:latest');
+[...offlineMultipleChoiceHost.querySelectorAll('button')].find(b => b.textContent === 'Regenerate question')!.click();
+await new Promise(resolve => setTimeout(resolve, 0));
+assert.deepEqual(modelCalls.at(-1), {action: 'regenerate', payload: {model: 'llama3.2:latest'}});
+modelPlugin.api.call = async () => ({models: ['llama3.2:latest', 'beta']});
+[...offlineMultipleChoiceHost.querySelectorAll('button')].find(b => b.textContent === 'Refresh models')!.click();
+await new Promise(resolve => setTimeout(resolve, 0));
+assert.equal(manualModel.value, 'llama3.2:latest', 'Refreshing preserves a manually selected model');
+offlineSelect.value = 'beta'; offlineSelect.dispatchEvent(new Event('change'));
+assert.equal(modelPlugin.settings.quizModels['multiple-choice'], 'beta');
+assert.equal(manualModel.parentElement!.hidden, true);
+
+const menuRequests: any[] = [];
+const menuPlugin: any = {...modelPlugin, settings: {...modelPlugin.settings, sessionIds: {}},
+  api: {quiz: async (action: string, payload: any) => { menuRequests.push({action, payload}); return structuredClone(sessionState); }}};
+const menuSession = new SessionController(menuPlugin, 'model-menu');
+await menuSession.start({quiz_type: 'multiple-choice'} as never);
+assert.equal(menuRequests[0].payload.model, 'beta', 'Starting a quiz uses the model selected in the menu');
+menuSession.dispose();
+
+const emptyHost = document.createElement('div');
+const emptyPlugin: any = {...modelPlugin, settings: {}, api: {call: async () => ({models: []})}};
+renderModelPicker(emptyHost, emptyPlugin, modelController);
+await new Promise(resolve => setTimeout(resolve, 0));
+const emptySelect = emptyHost.querySelector<HTMLSelectElement>('[aria-label="Multiple Choice model"]')!;
+assert.equal(emptySelect.disabled, false);
+assert.ok([...emptySelect.options].some(option => option.value === '__custom__'));
+const emptyRegenerate = [...emptyHost.querySelectorAll('button')].find(b => b.textContent === 'Regenerate question')!;
+assert.equal(emptyRegenerate.disabled, true, 'Ollama regeneration requires a model');
+emptySelect.value = '__custom__'; emptySelect.dispatchEvent(new Event('change'));
+const emptyModel = emptyHost.querySelector<HTMLInputElement>('[aria-label="Ollama model name"]')!;
+emptyModel.value = 'test-model'; emptyModel.dispatchEvent(new Event('input'));
+assert.equal(emptyRegenerate.disabled, false);
+
+// Provider switching hides Ollama controls and ignores stale model-list responses.
+let finishModels: (value: unknown) => void = () => {};
+const switchingHost = document.createElement('div');
+const switchingPlugin: any = {...modelPlugin, settings: {ollamaModel: 'alpha'},
+  api: {call: async () => new Promise(resolve => { finishModels = resolve; })}};
+renderModelPicker(switchingHost, switchingPlugin, modelController);
+const sourceSelect = switchingHost.querySelector<HTMLSelectElement>('[aria-label="Generation source"]')!;
+sourceSelect.value = 'api'; sourceSelect.dispatchEvent(new Event('change'));
+finishModels({models: ['stale-model']});
+await new Promise(resolve => setTimeout(resolve, 0));
+assert.equal(switchingHost.querySelector('[aria-label="Multiple Choice model"]')!.parentElement!.hidden, true);
+assert.ok(switchingHost.textContent!.includes('API selected.'));
+assert.equal([...switchingHost.querySelectorAll('button')].find(b => b.textContent === 'Regenerate question')!.disabled, false);
+switchingPlugin.api.call = async () => ({models: ['alpha', 'gamma']});
+sourceSelect.value = 'ollama'; sourceSelect.dispatchEvent(new Event('change'));
+await new Promise(resolve => setTimeout(resolve, 0));
+assert.equal(switchingHost.querySelector('[aria-label="Multiple Choice model"]')!.parentElement!.hidden, false);
+assert.equal(switchingHost.querySelector<HTMLSelectElement>('[aria-label="Multiple Choice model"]')!.value, 'alpha');
+
 const offlineHost = document.createElement('div');
 modelPlugin.api.call = async () => { throw new Error('Ollama offline'); };
 modelController.state.question.type = 'coding';
 renderModelPicker(offlineHost, modelPlugin, modelController);
 await new Promise(resolve => setTimeout(resolve, 0));
 assert.equal([...offlineHost.querySelectorAll('button')].find(b => b.textContent === 'Regenerate question')!.disabled, false);
-console.log('Installed model selection, regeneration payload, and offline coding checks passed.');
+console.log('Collapsible generation settings, menu model selection, manual/offline selection, refresh, provider switching, regeneration payload, and offline coding checks passed.');
 
 const {modelFor, setModelFor} = await import('../src/settings/modelPicker');
 assert.equal(modelFor(modelPlugin.settings, 'coding'), 'alpha', 'Old shared preference seeds untouched types');

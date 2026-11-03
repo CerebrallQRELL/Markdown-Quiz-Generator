@@ -47,3 +47,10 @@
 .mq-library-row label { display: flex; align-items: center; gap: 8px; }
 .mq-api-settings { margin: 12px 0; }
 .mq-api-settings input { width: 100%; }
+.mq-generation-settings { margin-block: var(--size-4-3); padding-block: var(--size-4-2); border-block: 1px solid var(--background-modifier-border); }
+.mq-generation-settings > summary { cursor: pointer; font-weight: var(--font-semibold); }
+.mq-generation-settings [hidden] { display: none; }
+.mq-generation-settings .mq-field :is(select, input) { width: 100%; }
+.mq-model-picker { display: flex; flex-wrap: wrap; gap: var(--size-4-2); align-items: center; }
+.mq-model-picker .mq-field, .mq-model-picker small { flex-basis: 100%; }
+.mq-model-picker small { display: block; color: var(--text-muted); }

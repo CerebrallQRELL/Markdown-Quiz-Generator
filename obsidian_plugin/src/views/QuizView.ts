@@ -38,7 +38,7 @@ export class QuizView extends ItemView {
     this.alive = true; this.contentEl.addClass('mq-pane'); this.contentEl.tabIndex = 0;
     this.unsubscribe = this.controller.subscribe(() => this.render());
     this.registerDomEvent(this.contentEl, 'keydown', event => {
-      if ((event.target as HTMLElement).closest('input, textarea, select, [contenteditable="true"]') || event.ctrlKey || event.metaKey || event.altKey) return;
+      if ((event.target as HTMLElement).closest('button, summary, input, textarea, select, [contenteditable="true"]') || event.ctrlKey || event.metaKey || event.altKey) return;
       const q = this.controller.state?.question;
       if (!q || this.controller.busy) return;
       if (event.key === 'Enter' && q.completed) { event.preventDefault(); void this.controller.perform('next'); }
@@ -172,8 +172,8 @@ export class QuizView extends ItemView {
         this.button(el, 'Next now', () => { if (this.countdown) window.clearInterval(this.countdown); this.countdown = undefined; void this.controller.perform('next'); });
       } else {
         if (!error) this.button(el, 'Skip question', () => void this.controller.perform('skip'));
-        renderRegeneration(el, this.plugin, this.controller);
       }
+      renderRegeneration(el, this.plugin, this.controller);
       this.button(el, 'Open source note', () => void this.plugin.openSource(q.source_file, q.source_line));
     }
     this.button(el, 'Start over', () => {
