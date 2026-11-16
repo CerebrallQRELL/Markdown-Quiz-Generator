@@ -1,0 +1,21 @@
+FROM node:24-bookworm-slim AS plugin
+WORKDIR /plugin
+RUN npm install --global pnpm@11.25.0
+COPY obsidian_plugin/package.json obsidian_plugin/pnpm-lock.yaml obsidian_plugin/pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY obsidian_plugin/ ./
+RUN pnpm build
+
+FROM plugin AS plugin-dev
+COPY deployment/watch_demo_plugin.mjs /plugin/watch_demo_plugin.mjs
+ENTRYPOINT ["node", "/plugin/watch_demo_plugin.mjs"]
+
+FROM python:3.13-slim
+RUN apt-get update && apt-get install -y --no-install-recommends docker-cli \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY quiz_backend/ /app/quiz_backend/
+COPY deployment/seed_demo.py deployment/run_demo_backend.py /app/
+COPY --from=plugin /plugin/main.js /plugin/manifest.json /plugin/styles.css /seed/plugin/
+COPY deployment/demo-notes/ /seed/notes/
+ENV PYTHONUNBUFFERED=1

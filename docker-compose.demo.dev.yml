@@ -1,0 +1,33 @@
+# Source checkout: keep the GUI and API on the same running network namespace.
+services:
+  backend:
+    environment:
+      MQ_DEMO_DEVELOPMENT: "1"
+    volumes:
+      - ./quiz_backend:/app/quiz_backend:ro
+      - ./deployment/run_demo_backend.py:/app/run_demo_backend.py:ro
+  plugin-dev:
+    image: markdown-quiz-demo-plugin-dev:1.3.9
+    build:
+      context: .
+      dockerfile: deployment/Dockerfile.demo
+      target: plugin-dev
+    init: true
+    restart: unless-stopped
+    volumes:
+      - ./obsidian_plugin:/source/obsidian_plugin:ro
+      - desktop:/config
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, node, -e, "require('node:fs').accessSync('/tmp/plugin-dev-ready')"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+  obsidian:
+    environment:
+      MQ_DEMO_DEVELOPMENT: "1"
+    depends_on:
+      plugin-dev:
+        condition: service_healthy

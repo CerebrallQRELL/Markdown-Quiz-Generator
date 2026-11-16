@@ -14,6 +14,18 @@ export const defaults: Settings = {
   autoSync: true, debounceMs: 1500, timeoutSeconds: 600, initialized: false
 };
 
+export function isDockerDesktop(environment: NodeJS.ProcessEnv = process.env): boolean {
+  return environment.MQ_DOCKER_DESKTOP === '1';
+}
+
+/** Docker supplies its own backend; old saved server settings must not override it. */
+export function dockerConnectionSettings(settings: Settings, environment: NodeJS.ProcessEnv = process.env): Settings {
+  if (!isDockerDesktop(environment)) return settings;
+  const changed = settings.connectionMode !== 'local' || settings.backendUrl !== defaults.backendUrl;
+  return {...settings, connectionMode: 'local', backendUrl: defaults.backendUrl, pythonPath: 'python3',
+    ...(changed ? {sessionIds: {}, initialized: false} : {})};
+}
+
 export class QuizSettingsTab extends PluginSettingTab {
   constructor(app: App, private plugin: QuizPlugin) { super(app, plugin); }
   display(): void {
@@ -21,32 +33,40 @@ export class QuizSettingsTab extends PluginSettingTab {
     el.empty();
     el.createEl('h2', {text: 'Markdown Quiz Generator'});
     el.createEl('p', {text: 'The plugin automatically connects the backend to this Obsidian vault. Generation uses Ollama or API; code runs in Docker.'});
-    new Setting(el).setName('Connection mode').setDesc('Server mode uploads Markdown copies from this vault to your configured server. Local mode reads this vault directly.')
-      .addDropdown(dropdown => dropdown.addOptions({local: 'Local computer', server: 'Server'}).setValue(this.plugin.settings.connectionMode)
-        .onChange(async value => { this.plugin.settings.connectionMode = value as 'local' | 'server'; this.plugin.connectionChanged(); await this.plugin.saveSettings(); }));
+    if (this.plugin.dockerDesktop) {
+      new Setting(el).setName('Connection mode').setDesc('Local computer · Docker automatically connects this Obsidian desktop to its backend and Ollama containers.');
+    } else {
+      new Setting(el).setName('Connection mode').setDesc('Server mode uploads Markdown copies from this vault to your configured server. Local mode reads this vault directly.')
+        .addDropdown(dropdown => dropdown.addOptions({local: 'Local computer', server: 'Server'}).setValue(this.plugin.settings.connectionMode)
+          .onChange(async value => { this.plugin.settings.connectionMode = value as 'local' | 'server'; this.plugin.connectionChanged(); await this.plugin.saveSettings(); }));
+    }
     renderModelPicker(el, this.plugin, undefined, 'multiple-choice');
     renderModelPicker(el, this.plugin, undefined, 'coding');
     el.createEl('small', {text: 'Coding currently uses the built-in Python generator. Its model preference is saved separately.'});
-    new Setting(el).setName('Python executable').setDesc('Python command or full executable path used by Start backend.')
-      .addText(text => text.setValue(this.plugin.settings.pythonPath).onChange(async value => {
-        this.plugin.settings.pythonPath = value.trim() || 'python'; await this.plugin.saveSettings();
-      }));
-    new Setting(el).setName('Backend URL').setDesc('Local: http://127.0.0.1:8765. Server: your HTTPS address (or a localhost SSH tunnel).')
-      .addText(text => {
-        text.setValue(this.plugin.settings.backendUrl);
-        text.inputEl.addEventListener('change', () => {
-          this.plugin.settings.backendUrl = text.getValue().trim();
-          this.plugin.connectionChanged();
-          void this.plugin.saveSettings();
+    if (this.plugin.dockerDesktop) {
+      new Setting(el).setName('Backend URL').setDesc(`${this.plugin.settings.backendUrl} · Managed by Docker. Start backend reconnects to the backend container.`);
+    } else {
+      new Setting(el).setName('Python executable').setDesc('Python command or full executable path used by Start backend.')
+        .addText(text => text.setValue(this.plugin.settings.pythonPath).onChange(async value => {
+          this.plugin.settings.pythonPath = value.trim() || 'python'; await this.plugin.saveSettings();
+        }));
+      new Setting(el).setName('Backend URL').setDesc('Local: http://127.0.0.1:8765. Server: your HTTPS address (or a localhost SSH tunnel).')
+        .addText(text => {
+          text.setValue(this.plugin.settings.backendUrl);
+          text.inputEl.addEventListener('change', () => {
+            this.plugin.settings.backendUrl = text.getValue().trim();
+            this.plugin.connectionChanged();
+            void this.plugin.saveSettings();
+          });
         });
-      });
+    }
     new Setting(el).setName('Default quiz length').addDropdown(dropdown => dropdown
       .addOptions({'5': '5', '10': '10', '20': '20', all: 'All matching', until: 'Until I stop'})
       .setValue(String(this.plugin.settings.length)).onChange(async value => {
         this.plugin.settings.length = (value === 'all' || value === 'until' ? value : Number(value)) as QuizLength;
         await this.plugin.saveSettings();
       }));
-    new Setting(el).setName('Backend token (session only)').setDesc('Required for server mode; enter again after restarting Obsidian. Kept in memory and never saved to plugin settings.')
+    if (!this.plugin.dockerDesktop) new Setting(el).setName('Backend token (session only)').setDesc('Required for server mode; enter again after restarting Obsidian. Kept in memory and never saved to plugin settings.')
       .addText(text => {
         text.inputEl.type = 'password';
         text.setValue(this.plugin.apiToken).onChange(value => { this.plugin.apiToken = value; this.plugin.api.resetConnection(); });

@@ -12,6 +12,7 @@ import json
 import logging
 import os
 from pathlib import Path, PurePosixPath
+import ssl
 import threading
 import time
 from urllib.parse import urlsplit
@@ -24,6 +25,7 @@ from .config import load_settings, save_settings
 from .notes.parser import digest
 from .services.sandbox import check_sandbox_available, run_in_sandbox
 from .services.libraries import install_libraries
+from .services.model_downloads import ModelDownloads, DownloadBusyError, DownloadNotFoundError
 from .notes.storage import read_json
 
 VERSION = '1.3.9'
@@ -44,7 +46,7 @@ def string(data, key, default=None, limit=10000):
 
 
 class QuizAPI:
-    def __init__(self, backend, managed=False):
+    def __init__(self, backend, managed=False, downloads=None):
         self.backend = backend
         self.managed = managed
         self.vaults = {}
@@ -52,6 +54,7 @@ class QuizAPI:
         self.engine = QuizEngine(backend)
         self.health_cache = None
         self.health_at = 0
+        self.model_downloads = downloads if downloads is not None else ModelDownloads()
 
     def connect_vault(self, data):
         if self.managed:
@@ -75,7 +78,7 @@ class QuizAPI:
                     ollama_model=saved.get('ollama_model', self.backend.settings.ollama_model),
                     sandbox_image=saved.get('sandbox_image', self.backend.settings.sandbox_image),
                     python_libraries=saved.get('python_libraries', self.backend.settings.python_libraries))
-                self.vaults[identity] = QuizAPI(QuizBackend(settings), managed=self.managed)
+                self.vaults[identity] = QuizAPI(QuizBackend(settings), managed=self.managed, downloads=self.model_downloads)
         return dict(vault_id=identity, vault_path=str(root))
 
     @property
@@ -274,6 +277,24 @@ class QuizAPI:
         # Health checks do not read or mutate quiz collections.
         if method == 'GET' and path == '/health':
             return self.health()
+        # Model pulls use their own short progress lock, never the quiz lock.
+        if method == 'POST' and path == '/models/pull':
+            try:
+                result = self.model_downloads.start(self.backend.settings.ollama_url, string(data, 'model', limit=200))
+            except ValueError as exc:
+                raise APIError(str(exc)) from exc
+            except DownloadBusyError as exc:
+                raise APIError(str(exc), 409) from exc
+            self.health_cache = None
+            return result
+        if method == 'GET' and path.startswith('/models/pull/'):
+            try:
+                result = self.model_downloads.get(self.backend.settings.ollama_url, path.removeprefix('/models/pull/'))
+            except DownloadNotFoundError as exc:
+                raise APIError(str(exc), 404) from exc
+            if result['status'] == 'complete':
+                self.health_cache = None
+            return result
         with self.lock:
             if method == 'GET' and path == '/tags':
                 return dict(tags=self.engine.catalog({})['tags'])
@@ -323,6 +344,12 @@ def make_handler(api, token=''):
         def setup(self):
             super().setup()
             self.connection.settimeout(15)
+
+        def handle(self):
+            try:
+                super().handle()
+            except ssl.SSLError as exc:
+                log.info('TLS connection rejected: %s', exc)
 
         def do_GET(self):
             self.respond('GET')
@@ -411,7 +438,16 @@ def main(argv=None):
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=8765)
     parser.add_argument('--managed', action='store_true', help='Accept uploaded notes, never client filesystem paths')
+    parser.add_argument('--tls-cert', help='PEM server certificate for HTTPS')
+    parser.add_argument('--tls-key', help='PEM private key for HTTPS')
     args = parser.parse_args(argv)
+    if bool(args.tls_cert) != bool(args.tls_key):
+        parser.error('--tls-cert and --tls-key must be supplied together.')
+    context = None
+    if args.tls_cert:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.load_cert_chain(args.tls_cert, args.tls_key)
     logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
     if args.data:
         os.environ['DATA_PATH'] = args.data
@@ -430,7 +466,11 @@ def main(argv=None):
         parser.error('The configured Markdown vault does not exist.')
     api = QuizAPI(QuizBackend(settings), managed=args.managed)
     server = ThreadingHTTPServer((args.host, args.port), make_handler(api, token))
-    print(f'Quiz backend {VERSION}: http://{args.host}:{args.port}', flush=True)
+    if context:
+        # Handshake in the request thread, under the handler's socket timeout.
+        server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
+    scheme = 'https' if context else 'http'
+    print(f'Quiz backend {VERSION}: {scheme}://{args.host}:{server.server_port}', flush=True)
     print(f'Vault: {Path(settings.vault_path).resolve()}', flush=True)
     try:
         server.serve_forever()

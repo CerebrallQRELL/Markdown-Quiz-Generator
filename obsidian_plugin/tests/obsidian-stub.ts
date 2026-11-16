@@ -2,6 +2,14 @@ import { StateField } from '@codemirror/state';
 export const editorInfoField = StateField.define({create: () => ({file: {path: 'note.md'}}), update: value => value});
 export const editorLivePreviewField = StateField.define({create: () => true, update: value => value});
 export class TFile {}
+export class TAbstractFile {}
+export class TFolder {}
+export class FileSystemAdapter {}
+export class MarkdownView {}
+export class Plugin {}
+export class PluginSettingTab {}
+export class Setting {}
+export class Notice { constructor(public message: string) {} }
 export class MarkdownRenderChild { constructor(public containerEl: HTMLElement) {} }
 export function requestUrl(options: unknown): unknown {
   const handler = (globalThis as any).__quizRequest;

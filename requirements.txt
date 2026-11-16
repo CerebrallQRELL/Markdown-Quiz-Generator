@@ -1,0 +1,2 @@
+# The runtime uses the Python standard library only.
+# Development checks are listed in requirements-dev.txt.

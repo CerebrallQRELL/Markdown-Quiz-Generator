@@ -1,0 +1,14 @@
+name: markdown-quiz
+include:
+  - path: deployment/compose.yaml
+
+services:
+  tests:
+    profiles: [test]
+    build:
+      context: .
+      dockerfile: deployment/Dockerfile.tests
+    environment:
+      RUN_DOCKER_TESTS: "1"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock

@@ -7,12 +7,43 @@ import { join } from 'node:path';
 import { FileSystemAdapter, MarkdownView, Notice, Plugin, TAbstractFile, TFile, TFolder } from 'obsidian';
 import { QuizClient, errorMessage } from './backend/api';
 import { QuizView, VIEW_TYPE } from './views/QuizView';
-import { QuizSettingsTab, defaults } from './settings/settings';
+import { QuizSettingsTab, defaults, dockerConnectionSettings, isDockerDesktop } from './settings/settings';
 import { livePreviewExtension, registerReadingWidgets, refreshWidgets } from './views/inlineCodeQuiz';
 import { findBlocks } from './views/blocks';
 import type { CodeBlock, Health, Settings } from './types';
 import { ViewPlugin } from '@codemirror/view';
 import type { EditorView } from '@codemirror/view';
+
+/** A changed build must settle before reload, and generation must finish first. */
+export class DevelopmentBuildReloader {
+  private signature: string | undefined;
+  private pending = '';
+  private checking = false;
+  private stopped = false;
+  constructor(private readSignature: () => Promise<string>, private busy: () => boolean,
+    private reload: () => Promise<void>) {}
+  stop() { this.stopped = true; }
+  async check() {
+    if (this.checking || this.stopped) return;
+    this.checking = true;
+    try {
+      const signature = await this.readSignature();
+      if (this.stopped) return;
+      if (this.signature === undefined) { this.signature = signature; return; }
+      if (signature === this.signature) { this.pending = ''; return; }
+      if (signature !== this.pending) { this.pending = signature; return; }
+      if (this.busy()) return;
+      // The old instance is unloaded by reload. Never schedule another reload.
+      this.stopped = true;
+      await this.reload();
+    } finally { this.checking = false; }
+  }
+}
+
+interface DevelopmentPluginManager {
+  disablePlugin(id: string): Promise<void>;
+  enablePlugin(id: string): Promise<void>;
+}
 
 export default class QuizPlugin extends Plugin {
   private sessions = new Map<string, SessionController>();
@@ -25,6 +56,7 @@ export default class QuizPlugin extends Plugin {
   selectedTags: string[] = [];
   apiToken = '';
   generationApiKey = '';
+  readonly dockerDesktop = isDockerDesktop();
 
   async resetServer() {
     if (this.settings.connectionMode === 'server') {
@@ -49,9 +81,12 @@ export default class QuizPlugin extends Plugin {
   private syncRunning = false;
   private initializePromise: Promise<void> | null = null;
   private ready = false;
+  private developmentReloader?: DevelopmentBuildReloader;
+  private developmentInterval?: number;
 
   async onload() {
-    this.settings = {...defaults, ...await this.loadData() as Partial<Settings>};
+    if (this.dockerDesktop) document.body.classList.add('mq-docker-desktop');
+    this.settings = dockerConnectionSettings({...defaults, ...await this.loadData() as Partial<Settings>});
     if (!this.settings.vaultKey) this.settings.vaultKey = crypto.randomUUID();
     this.settings.quizModels = {...this.settings.quizModels};
     this.settings.collapsed = {...this.settings.collapsed};
@@ -111,6 +146,42 @@ export default class QuizPlugin extends Plugin {
       if (file?.extension === 'md') this.currentNote = file.path;
       // No eager scan/model request. First pane use performs initial sync.
     });
+    this.watchDevelopmentBuild();
+  }
+
+  private watchDevelopmentBuild() {
+    if (!this.dockerDesktop || process.env.MQ_DEMO_DEVELOPMENT !== '1') return;
+    const folder = this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`;
+    this.developmentReloader = new DevelopmentBuildReloader(async () => {
+      const files = await Promise.all(['main.js', 'styles.css', 'manifest.json'].map(name =>
+        this.app.vault.adapter.stat(`${folder}/${name}`)));
+      if (files.some(file => !file)) throw new Error('Development plugin files are unavailable.');
+      return files.map(file => `${file!.mtime}:${file!.size}`).join('|');
+    }, () => [...this.sessions.values()].some(controller => controller.busy), async () => {
+      // Obsidian exposes no public plugin reload API. Keep this narrow internal
+      // bridge exclusively in the opt-in Docker development environment.
+      const manager = (this.app as unknown as {plugins?: DevelopmentPluginManager}).plugins;
+      if (!manager || typeof manager.disablePlugin !== 'function' || typeof manager.enablePlugin !== 'function') {
+        throw new Error('Automatic development reload is unavailable in this Obsidian version.');
+      }
+      const reopen = this.app.workspace.getLeavesOfType(VIEW_TYPE).length > 0;
+      await this.saveSettings();
+      await manager.disablePlugin(this.manifest.id);
+      await manager.enablePlugin(this.manifest.id);
+      if (reopen) {
+        const leaf = this.app.workspace.getRightLeaf(false) ?? this.app.workspace.getLeaf(true);
+        await leaf.setViewState({type: VIEW_TYPE, active: true});
+        await this.app.workspace.revealLeaf(leaf);
+      }
+    });
+    const check = () => void this.developmentReloader?.check().catch(error => {
+      this.developmentReloader?.stop();
+      if (this.developmentInterval !== undefined) window.clearInterval(this.developmentInterval);
+      console.warn('Markdown Quiz development reload:', errorMessage(error));
+      new Notice('Plugin updated. Use Reload app to load the development changes.');
+    });
+    check();
+    this.developmentInterval = window.setInterval(check, 1000);
   }
 
   vaultPath(): string {
@@ -136,6 +207,14 @@ export default class QuizPlugin extends Plugin {
     this.api.resetConnection();
     if (this.settings.connectionMode === 'server') {
       await this.api.health(); return; // Server lifecycle belongs to its administrator.
+    }
+    if (this.dockerDesktop) {
+      // Docker owns this process, including recovery after Reset server.
+      for (let attempt = 0; attempt < 30; attempt++) {
+        try { await this.api.health(); this.settings.initialized = false; return; }
+        catch { await new Promise(resolve => window.setTimeout(resolve, 500)); }
+      }
+      throw new Error('The Docker backend is unavailable. Start the Docker desktop stack, then reconnect.');
     }
     const folder = join(this.vaultPath(), this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`, 'backend');
     let running: Health | undefined;
@@ -313,7 +392,10 @@ Stop-Process -Id $owners[0] -ErrorAction Stop
   }
 
   onunload() {
+    if (this.dockerDesktop) document.body.classList.remove('mq-docker-desktop');
     this.active = false;
+    this.developmentReloader?.stop();
+    if (this.developmentInterval !== undefined) window.clearInterval(this.developmentInterval);
     for (const controller of this.sessions.values()) controller.dispose();
     this.sessions.clear();
     this.apiToken = '';

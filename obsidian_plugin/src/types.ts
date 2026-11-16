@@ -43,6 +43,15 @@ export interface Health {
 }
 export interface VaultConnection { vault_id: string; vault_path: string }
 export interface ModelsResponse { models: string[] }
+export interface ModelDownload {
+  download_id: string;
+  model: string;
+  status: 'downloading' | 'complete' | 'error';
+  message: string;
+  completed: number;
+  total: number;
+  error?: string;
+}
 export interface LibrariesResponse { packages: string }
 export interface ResetResponse { ok: boolean; message: string }
 export interface Stats { due: number; mastered: number; learning: number; new: number; correct: number; incorrect: number; total: number }

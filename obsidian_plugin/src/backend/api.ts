@@ -19,6 +19,14 @@ export function validateResponse(path: string, value: unknown): void {
   else if (/^\/quiz\/(start|resume|answer|next|skip|regenerate|draft|abandon|input|difficulty|retry)$/.test(path)) valid = typeof value.session_id === 'string' && typeof value.complete === 'boolean' && object(value.progress) && (value.question === null || object(value.question));
   else if (path === '/health') valid = value.api_version === 1 && typeof value.ollama === 'boolean' && typeof value.sandbox === 'boolean';
   else if (path === '/tags') valid = Array.isArray(value.tags) && value.tags.every(v => typeof v === 'string');
+  else if (path === '/models') valid = Array.isArray(value.models) && value.models.every(v => typeof v === 'string');
+  else if (path === '/models/pull' || path.startsWith('/models/pull/')) {
+    valid = typeof value.download_id === 'string' && !!value.download_id && typeof value.model === 'string'
+      && ['downloading', 'complete', 'error'].includes(value.status as string) && typeof value.message === 'string'
+      && typeof value.completed === 'number' && Number.isFinite(value.completed) && value.completed >= 0
+      && typeof value.total === 'number' && Number.isFinite(value.total) && value.total >= 0
+      && (value.error === undefined || typeof value.error === 'string');
+  }
   else if (path === '/stats') valid = ['due', 'mastered', 'learning', 'new', 'correct', 'incorrect', 'total'].every(k => typeof value[k] === 'number');
   else if (path.startsWith('/quiz/term/') && !path.endsWith('/answer')) {
     valid = typeof value.session_id === 'string' && typeof value.complete === 'boolean' && object(value.progress);
@@ -43,6 +51,10 @@ export class QuizClient {
   constructor(private settings: () => Settings, private token: () => string = () => '', private vault: () => string = () => '') {}
 
   async call<T>(path: string, body?: unknown): Promise<T> {
+    return this.request<T>(path, body, true);
+  }
+
+  private async request<T>(path: string, body: unknown, reconnect: boolean): Promise<T> {
     const settings = this.settings();
     const base = settings.backendUrl.replace(/\/$/, '');
     const url = new URL(base);
@@ -62,7 +74,9 @@ export class QuizClient {
     const key = this.vaultId + base + path + JSON.stringify(body ?? null);
     const existing = this.pending.get(key);
     if (existing) return existing as Promise<T>;
-    const request = (async () => {
+    const requestVault = this.vaultId;
+    let request!: Promise<T>;
+    request = (async () => {
       let response;
       try {
         response = await requestUrl({url: base + path, method: body === undefined ? 'GET' : 'POST',
@@ -77,7 +91,17 @@ export class QuizClient {
       try { value = JSON.parse(response.text); }
       catch { throw new Error('Backend returned invalid JSON. Check its address and version.'); }
       if (path === '/vault/connect' && response.status === 404) throw new Error('An older backend is running. Stop its Python terminal, replace the complete plugin folder, then click Start backend.');
-      if (response.status === 409) this.resetConnection();
+      if (response.status === 409) {
+        this.resetConnection();
+        if (reconnect && requestVault && this.vault() && path !== '/vault/connect' && object(value) &&
+            value.error === 'Vault connection expired. Reconnect the plugin.') {
+          // This specific response is emitted before dispatch, so no generation
+          // or answer was performed. Release our entry before reconnecting: the
+          // server assigns the same vault ID, which would otherwise await itself.
+          if (this.pending.get(key) === request) this.pending.delete(key);
+          return this.request<T>(path, body, false);
+        }
+      }
       if (response.status >= 400) throw new Error(object(value) && typeof value.error === 'string' ? value.error : 'Backend request failed.');
       validateResponse(path, value);
       return value as T;
@@ -85,7 +109,9 @@ export class QuizClient {
     // requestUrl cannot cancel a transport request. Retain its in-flight entry
     // after a UI timeout, so another click cannot start the same work twice.
     this.pending.set(key, request);
-    void request.finally(() => this.pending.delete(key)).catch(() => {});
+    void request.finally(() => {
+      if (this.pending.get(key) === request) this.pending.delete(key);
+    }).catch(() => {});
     let timer: number | undefined;
     try {
       return await Promise.race([request, new Promise<never>((_, reject) => {

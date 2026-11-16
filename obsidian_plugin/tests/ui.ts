@@ -20,6 +20,42 @@ import { renderFilters } from '../src/quiz/filters';
 
 import { QuizView } from '../src/views/QuizView';
 
+import { defaults, dockerConnectionSettings } from '../src/settings/settings';
+import { DevelopmentBuildReloader } from '../src/main';
+
+const savedConnection = {...defaults, connectionMode: 'server' as const, backendUrl: 'https://old.example.test',
+  pythonPath: 'C:/Python/python.exe', initialized: true, sessionIds: {sidebar: 'server-session'}};
+const dockerSettings = dockerConnectionSettings(savedConnection, {MQ_DOCKER_DESKTOP: '1'});
+assert.equal(dockerSettings.connectionMode, 'local');
+assert.equal(dockerSettings.backendUrl, 'http://127.0.0.1:8765');
+assert.equal(dockerSettings.pythonPath, 'python3');
+assert.deepEqual(dockerSettings.sessionIds, {}, 'Switching from an old server must not resume its sessions');
+assert.equal(dockerSettings.initialized, false);
+assert.equal(dockerConnectionSettings(savedConnection, {}), savedConnection, 'Native settings remain configurable');
+const localSettings = {...defaults, sessionIds: {sidebar: 'local-session'}};
+assert.deepEqual(dockerConnectionSettings(localSettings, {MQ_DOCKER_DESKTOP: '1'}).sessionIds, localSettings.sessionIds,
+  'Docker reconnects preserve sessions from the same backend');
+
+let buildSignature = 'initial';
+let buildBusy = false;
+let buildReloads = 0;
+const buildReloader = new DevelopmentBuildReloader(async () => buildSignature, () => buildBusy,
+  async () => { buildReloads++; });
+await buildReloader.check();
+buildSignature = 'partial'; await buildReloader.check();
+buildSignature = 'finished'; await buildReloader.check();
+assert.equal(buildReloads, 0, 'Changing build files must settle before reload');
+buildBusy = true; await buildReloader.check();
+assert.equal(buildReloads, 0, 'Generation in flight postpones development reload');
+buildBusy = false; await buildReloader.check(); await buildReloader.check();
+assert.equal(buildReloads, 1, 'A stable completed build reloads only once');
+const stoppedReloader = new DevelopmentBuildReloader(async () => buildSignature, () => false,
+  async () => { buildReloads++; });
+await stoppedReloader.check(); buildSignature = 'another'; await stoppedReloader.check();
+stoppedReloader.stop(); await stoppedReloader.check();
+assert.equal(buildReloads, 1, 'Unloading cancels the development watcher');
+console.log('Docker-managed connection migration and stable, idle-only development reload checks passed.');
+
 
 
 const text = '# Notes\n```python\nprint("café")\n```\n~~~py\nprint("café")\n~~~\n```js\nignored()\n```';
@@ -378,6 +414,52 @@ requests.length = 0;
 await remote.tags();
 assert.deepEqual(JSON.parse(requests[0].body), {vault_key: 'private-id'});
 assert.equal(requests[1].headers.Authorization, 'Bearer secret');
+
+// Python development reloads discard only the in-memory vault registry. The
+// exact pre-dispatch expiration response can reconnect and replay once safely.
+const recoveryRequests: any[] = [];
+let expireVault = false;
+let repeatedExpiration = false;
+let conflict = '';
+(globalThis as any).__quizRequest = async (options: any) => {
+  recoveryRequests.push(options);
+  if (options.url.endsWith('/vault/connect')) return {status: 200,
+    text: JSON.stringify({vault_id: 'stable-vault', vault_path: 'C:/Vault'})};
+  if (conflict) return {status: 409, text: JSON.stringify({error: conflict})};
+  if (expireVault || repeatedExpiration) {
+    expireVault = false;
+    return {status: 409, text: JSON.stringify({error: 'Vault connection expired. Reconnect the plugin.'})};
+  }
+  return {status: 200, text: JSON.stringify(options.url.endsWith('/tags') ? {tags: ['Python']} : sessionState)};
+};
+const reconnecting = new QuizClient(() => ({connectionMode: 'local', backendUrl: 'http://127.0.0.1:8765', timeoutSeconds: 10}) as never,
+  () => '', () => 'C:/Vault');
+await reconnecting.tags();
+recoveryRequests.length = 0;
+expireVault = true;
+const generationBody = {quiz_type: 'multiple-choice', model: 'test-model', request_id: 'unchanged-request'};
+const recovered = await Promise.all([reconnecting.quiz('start', generationBody), reconnecting.quiz('start', generationBody)]);
+assert.equal(recovered[0].session_id, sessionState.session_id);
+assert.equal(recovered[1].session_id, sessionState.session_id);
+const generationRequests = recoveryRequests.filter(r => r.url.endsWith('/quiz/start'));
+assert.equal(generationRequests.length, 2, 'Concurrent callers share the rejected request and single retry');
+assert.equal(generationRequests[0].body, generationRequests[1].body, 'Reconnect preserves the exact generation payload');
+assert.equal(recoveryRequests.filter(r => r.url.endsWith('/vault/connect')).length, 1);
+assert.equal(generationRequests[1].headers['X-Quiz-Vault'], 'stable-vault', 'A deterministic vault ID must not cause a pending-request deadlock');
+
+recoveryRequests.length = 0;
+conflict = 'Question already advanced.';
+await assert.rejects(() => reconnecting.quiz('next', {session_id: 's1'}), /Question already advanced/);
+assert.equal(recoveryRequests.filter(r => r.url.endsWith('/quiz/next')).length, 1, 'Other conflicts must never replay a quiz action');
+conflict = '';
+await reconnecting.tags();
+recoveryRequests.length = 0;
+repeatedExpiration = true;
+await assert.rejects(() => reconnecting.tags(), /Vault connection expired/);
+assert.equal(recoveryRequests.filter(r => r.url.endsWith('/tags')).length, 2, 'An expired connection retries at most once');
+assert.equal(recoveryRequests.filter(r => r.url.endsWith('/vault/connect')).length, 1);
+console.log('Expired-vault reconnect, concurrent request isolation, unchanged payload, and bounded retry checks passed.');
+
 const insecure = new QuizClient(() => ({timeoutSeconds: 10, connectionMode: 'server', backendUrl: 'http://remote.example.test'}) as never, () => 'secret');
 await assert.rejects(() => insecure.tags(), /HTTPS/);
 const unauthenticated = new QuizClient(() => ({timeoutSeconds: 10, connectionMode: 'server', backendUrl: 'https://quiz.example.test'}) as never);
@@ -669,3 +751,109 @@ assert.equal(attemptRequests[0].request_id, attemptRequests[1].request_id);
 assert.notEqual(attemptRequests[1].request_id, attemptRequests[2].request_id);
 attemptController.dispose();
 console.log('Shared recovery controls and idempotent answer retry checks passed.');
+
+// Model downloads run in the background and select only their own quiz type.
+async function waitForModelDownload(condition: () => boolean, message: string) {
+  const deadline = Date.now() + 3000;
+  while (!condition() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.ok(condition(), message);
+}
+const downloadHost = document.createElement('div'); document.body.append(downloadHost);
+const downloadCalls: {path: string; body?: any}[] = [];
+let downloadedModels = ['alpha'];
+const downloadingModel = {download_id: 'biology-download', model: 'bio-model:latest', status: 'downloading',
+  message: 'Downloading model layer', completed: 35, total: 100};
+const downloadPlugin: any = {settings: {ollamaModel: 'alpha', quizType: 'multiple-choice',
+  quizModels: {'multiple-choice': 'alpha', coding: 'code-model'}}, saveSettings: async () => {}, api: {
+  call: async (path: string, body?: any) => {
+    downloadCalls.push({path, body});
+    if (path === '/models') return {models: downloadedModels};
+    if (path === '/models/pull') return downloadingModel;
+    if (path === '/models/pull/biology-download') {
+      downloadedModels = ['alpha', 'bio-model:latest'];
+      return {...downloadingModel, status: 'complete', message: 'Model downloaded.', completed: 100};
+    }
+    throw new Error('Unexpected model request');
+  }
+}};
+renderModelPicker(downloadHost, downloadPlugin);
+await new Promise(resolve => setTimeout(resolve, 0));
+const downloadInput = downloadHost.querySelector<HTMLInputElement>('[aria-label="Model to download"]')!;
+const downloadButton = [...downloadHost.querySelectorAll('button')].find(b => b.textContent === 'Download model')!;
+assert.equal(downloadButton.disabled, true, 'A model name is required');
+downloadInput.value = '../invalid'; downloadInput.dispatchEvent(new Event('input')); downloadButton.click();
+await new Promise(resolve => setTimeout(resolve, 0));
+assert.equal(downloadCalls.filter(c => c.path === '/models/pull').length, 0, 'Invalid names never start a download');
+downloadInput.value = '  bio-model  '; downloadInput.dispatchEvent(new Event('input'));
+downloadButton.click(); downloadButton.click();
+await new Promise(resolve => setTimeout(resolve, 0));
+assert.deepEqual(downloadCalls.filter(c => c.path === '/models/pull'), [{path: '/models/pull', body: {model: 'bio-model'}}]);
+assert.equal(downloadButton.disabled, true, 'Duplicate clicks are disabled during a download');
+assert.equal(downloadHost.querySelector<HTMLProgressElement>('[aria-label="Model download progress"]')!.value, 35);
+assert.ok(downloadHost.textContent!.includes('35%'));
+await waitForModelDownload(() => downloadPlugin.settings.quizModels['multiple-choice'] === 'bio-model:latest',
+  'Completing a download selects the installed model');
+assert.equal(downloadPlugin.settings.quizModels.coding, 'code-model', 'Downloading an MC model preserves the coding preference');
+assert.equal(downloadHost.querySelector<HTMLSelectElement>('[aria-label="Multiple Choice model"]')!.value, 'bio-model:latest');
+assert.ok(downloadHost.textContent!.includes('downloaded and selected'));
+assert.equal(downloadButton.disabled, false);
+downloadHost.remove();
+
+const retryDownloadHost = document.createElement('div'); document.body.append(retryDownloadHost);
+let downloadAttempts = 0;
+const retryDownloadPlugin: any = {...downloadPlugin, settings: {ollamaModel: 'alpha'}, api: {
+  call: async (path: string) => {
+    if (path === '/models') return {models: ['alpha', 'retry-model:latest']};
+    if (path === '/models/pull') {
+      downloadAttempts++;
+      return {...downloadingModel, model: 'retry-model:latest', status: downloadAttempts === 1 ? 'error' : 'complete',
+        error: downloadAttempts === 1 ? 'Not enough disk space' : undefined};
+    }
+    throw new Error('Unexpected download request');
+  }
+}};
+renderModelPicker(retryDownloadHost, retryDownloadPlugin);
+await new Promise(resolve => setTimeout(resolve, 0));
+const retryDownloadInput = retryDownloadHost.querySelector<HTMLInputElement>('[aria-label="Model to download"]')!;
+const retryDownloadButton = [...retryDownloadHost.querySelectorAll('button')].find(b => b.textContent === 'Download model')!;
+retryDownloadInput.value = 'retry-model'; retryDownloadInput.dispatchEvent(new Event('input')); retryDownloadButton.click();
+await new Promise(resolve => setTimeout(resolve, 0));
+assert.ok(retryDownloadHost.textContent!.includes('Not enough disk space'));
+assert.equal(retryDownloadButton.disabled, false, 'Failed downloads can be retried');
+assert.equal(retryDownloadPlugin.settings.quizModels, undefined, 'A failed download never changes selection');
+retryDownloadButton.click();
+await waitForModelDownload(() => retryDownloadPlugin.settings.quizModels?.['multiple-choice'] === 'retry-model:latest',
+  'Retry can complete and select the model');
+retryDownloadHost.remove();
+
+const hiddenDownloadHost = document.createElement('div'); document.body.append(hiddenDownloadHost);
+let downloadPolls = 0;
+const hiddenDownloadPlugin: any = {...downloadPlugin, settings: {ollamaModel: 'alpha'}, api: {
+  call: async (path: string) => {
+    if (path === '/models') return {models: ['alpha']};
+    if (path === '/models/pull') return downloadingModel;
+    downloadPolls++;
+    return downloadingModel;
+  }
+}};
+renderModelPicker(hiddenDownloadHost, hiddenDownloadPlugin, modelController, 'multiple-choice');
+await new Promise(resolve => setTimeout(resolve, 0));
+const hiddenDownloadInput = hiddenDownloadHost.querySelector<HTMLInputElement>('[aria-label="Model to download"]')!;
+hiddenDownloadInput.value = 'bio-model'; hiddenDownloadInput.dispatchEvent(new Event('input'));
+[...hiddenDownloadHost.querySelectorAll('button')].find(b => b.textContent === 'Download model')!.click();
+await new Promise(resolve => setTimeout(resolve, 0));
+const hiddenDownloadProvider = hiddenDownloadHost.querySelector<HTMLSelectElement>('[aria-label="Generation source"]')!;
+hiddenDownloadProvider.value = 'api'; hiddenDownloadProvider.dispatchEvent(new Event('change'));
+await new Promise(resolve => setTimeout(resolve, 1100));
+assert.equal(downloadPolls, 0, 'Switching to API pauses local-download polling');
+assert.equal(hiddenDownloadHost.querySelector<HTMLElement>('.mq-model-download')!.hidden, true);
+assert.equal([...hiddenDownloadHost.querySelectorAll('button')].find(b => b.textContent === 'Regenerate question')!.disabled,
+  false, 'A background Ollama download does not block API regeneration');
+hiddenDownloadProvider.value = 'ollama'; hiddenDownloadProvider.dispatchEvent(new Event('change'));
+hiddenDownloadHost.remove();
+await new Promise(resolve => setTimeout(resolve, 1100));
+assert.equal(downloadPolls, 0, 'Detaching a settings view stops its download polling');
+validateResponse('/models/pull', downloadingModel);
+assert.throws(() => validateResponse('/models/pull/id', {...downloadingModel, total: '100'}));
+assert.throws(() => validateResponse('/models/pull/id', {...downloadingModel, status: 'unknown'}));
+console.log('Model download validation, progress, completion, preference isolation, retry, provider switching, and cleanup checks passed.');

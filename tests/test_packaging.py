@@ -20,6 +20,12 @@ class PackagingTests(unittest.TestCase):
                 'main.py': '# launcher', 'scripts/run_multiple_choice.py': '# launcher',
                 'scripts/run_code_quiz.py': '# launcher', 'scripts/reset_json.py': '# launcher',
                 'requirements.txt': '', 'Dockerfile': '', '.dockerignore': '',
+                'docker-compose.yml': '', '.env.example': 'QUIZ_API_TOKEN=',
+                'requirements-dev.txt': '', 'pyproject.toml': '',
+                '.github/pull_request_template.md': '',
+                'deployment/.env': 'QUIZ_API_TOKEN=private-test-value',
+                'deployment/.env.backup': 'QUIZ_API_TOKEN=private-test-value',
+                'deployment/certs/ca.key': 'private-test-key',
                 'LICENSE': '', 'README.md': '', '.gitignore': '',
                 'docs/OBSIDIAN_SETUP.md': '', 'docs/ARCHITECTURE.md': '',
                 'docs/REFACTOR_NOTES.md': '', 'docs/PROJECT_MAP.json': '{}',
@@ -63,9 +69,14 @@ class PackagingTests(unittest.TestCase):
                     self.assertIsNone(archive.testzip())
                     self.assertTrue(any(name.endswith('quiz_backend/quiz/engine.py') for name in archive.namelist()))
                     self.assertFalse(any('/data/' in name for name in archive.namelist()))
+                    self.assertFalse(any(name.endswith(('.key', '/.env', '/.env.backup')) for name in archive.namelist()))
             with ZipFile(root / 'dist/markdown-quiz-source-1.3.9.zip') as archive:
                 self.assertIn('obsidian_plugin/src/views/QuizView.ts', archive.namelist())
                 self.assertIn('docs/ARCHITECTURE.md', archive.namelist())
+                self.assertIn('docker-compose.yml', archive.namelist())
+            with ZipFile(root / 'dist/markdown-quiz-server-1.3.9.zip') as archive:
+                self.assertIn('.env.example', archive.namelist())
+                self.assertIn('docker-compose.yml', archive.namelist())
 
 
 if __name__ == '__main__':

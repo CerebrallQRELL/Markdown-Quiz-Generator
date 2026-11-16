@@ -4,6 +4,8 @@ from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.error import HTTPError, URLError
 
+from .ollama import GENERATION_SYSTEM
+
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -29,7 +31,7 @@ def request_json(settings, prompt, schema):
     if endpoint != getattr(settings, 'api_key_url', '').rstrip('/'):
         raise ValueError('This quiz uses a different API provider. Restore its API URL and key, or start a new quiz.')
     payload = dict(model=model, messages=[
-        dict(role='system', content='Return only a JSON object matching this schema: ' + json.dumps(schema)),
+        dict(role='system', content=GENERATION_SYSTEM + ' Return only a JSON object matching this schema: ' + json.dumps(schema)),
         dict(role='user', content=prompt)], response_format={'type': 'json_object'})
     request = Request(endpoint + '/chat/completions', data=json.dumps(payload).encode(),
                       headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key})

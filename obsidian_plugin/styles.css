@@ -1,3 +1,8 @@
+/* Keep the browser demo's only application window visible. */
+body.mq-docker-desktop .titlebar-button.mod-minimize,
+body.mq-docker-desktop .titlebar-button.mod-maximize,
+body.mq-docker-desktop .titlebar-button.mod-close { display: none !important; }
+
 .mq-pane { padding: var(--size-4-3); overflow-y: auto; }
 .mq-pane h2 { margin-top: 0; }
 .mq-status, .mq-pane small, .mq-practice small { color: var(--text-muted); font-size: var(--font-smallest); }
@@ -53,4 +58,5 @@
 .mq-generation-settings .mq-field :is(select, input) { width: 100%; }
 .mq-model-picker { display: flex; flex-wrap: wrap; gap: var(--size-4-2); align-items: center; }
 .mq-model-picker .mq-field, .mq-model-picker small { flex-basis: 100%; }
+.mq-model-download { flex-basis: 100%; }
 .mq-model-picker small { display: block; color: var(--text-muted); }

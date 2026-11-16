@@ -3,6 +3,7 @@ __pycache__/
 .venv/
 data/
 .env
+deployment/certs/
 .env.*
 !.env.example
 api_key.txt
