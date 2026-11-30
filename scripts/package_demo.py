@@ -46,7 +46,7 @@ def package_demo(root=ROOT):
         'bootstrap_server.py', 'run_demo_backend.py', 'watch_demo_plugin.mjs'))  # Complete the inputs for unchanged.extend.
     # Call unchanged.extend with the values of name.
     unchanged.extend(f'obsidian_plugin/{name}' for name in (
-        'main.js', 'manifest.json', 'styles.css', 'package.json', 'pnpm-lock.yaml',  # Complete the inputs for unchanged.extend.
+        'main.js', 'manifest.json', 'styles.css', 'supervisor.cjs', 'package.json', 'pnpm-lock.yaml',  # Complete the inputs for unchanged.extend.
         'pnpm-workspace.yaml', 'esbuild.config.mjs', 'tsconfig.json'))  # Complete the inputs for unchanged.extend.
     # Read each (directory, pattern) from (('quiz_backend', '*.py'), ('obsidian_plugin/src', '*.ts')).
     for directory, pattern in (('quiz_backend', '*.py'), ('obsidian_plugin/src', '*.ts')):

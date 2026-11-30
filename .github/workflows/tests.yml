@@ -82,7 +82,7 @@ jobs:
           assert services["init"]["image"] == services["backend"]["image"]
           assert services["backend"]["image"].endswith("-demo:testing")
           assert services["obsidian"]["network_mode"] == "service:backend"
-          assert [(s, p["target"]) for s, svc in services.items() for p in svc.get("ports", [])] == [("backend", 3001)]
+          assert {(s, p["target"]) for s, svc in services.items() for p in svc.get("ports", [])} == {("backend", 3001), ("backend", 8765)}
           PY
 
   obsidian-plugin:

@@ -313,7 +313,7 @@ export function renderModelPicker(host: HTMLElement, plugin: QuizPlugin, type: Q
     // Handle errors raised by this operation.
     try {
       // Initialize job from await plugin.api.call<ModelDownload>(`/models/pull/${encodeURICo….
-      const job = await plugin.api.call<ModelDownload>(`/models/pull/${encodeURIComponent(downloadJob.download_id)}`);
+      const job = await plugin.api.call<ModelDownload>(`/models/pull/${encodeURIComponent(downloadJob.download_id)}`, undefined, true);
       // Wait for showDownload with job.
       await showDownload(job, token);
     } catch (error) {

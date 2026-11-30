@@ -19,9 +19,9 @@ export const defaults: Settings = {
   // Supply generation provider for the enclosing object.
   generationProvider: 'ollama', apiUrl: 'https://api.openai.com/v1', apiModel: 'gpt-4o-mini', apiModels: ['gpt-4o-mini'], disabledLibraries: [],
   // Supply connection mode for the enclosing object.
-  connectionMode: 'local', vaultKey: '', quizType: 'multiple-choice', collapsed: {}, sessionIds: {}, dateFrom: '', dateTo: '', currentOnly: false,
+  autoConnect: true, connectionMode: 'local', vaultKey: '', quizType: 'multiple-choice', collapsed: {}, sessionIds: {}, dateFrom: '', dateTo: '', currentOnly: false,
   // Supply python imports for the enclosing object.
-  pythonImports: '', quizModels: {'multiple-choice': 'qwen2.5:3b'}, autoStart: false, stopOnExit: false, certificateAuthority: '', certificatePin: '', ollamaModel: 'qwen2.5-coder:7b', excludeTags: [], tagHistory: {},
+  pythonImports: '', quizModels: {'multiple-choice': 'qwen2.5:3b'}, autoStart: false, stopOnExit: false, username: 'quiz', ollamaModel: 'qwen2.5-coder:7b', excludeTags: [], tagHistory: {},
   // Supply backend url for the enclosing object.
   backendUrl: 'https://127.0.0.1:8765', length: 10, direction: 'random', difficulty: 'medium',
   // Supply due only for the enclosing object.
@@ -36,30 +36,49 @@ export function isDockerDesktop(environment: NodeJS.ProcessEnv = process.env): b
   return environment.MQ_DOCKER_DESKTOP === '1';
 }
 
-/** Docker supplies its own backend; old saved server settings must not override it. */
-export function dockerConnectionSettings(settings: Settings, environment: NodeJS.ProcessEnv = process.env): Settings {
-  // Take this branch when !isDockerDesktop(environment).
-  // Strip the former host interpreter field from persisted settings on upgrade.
-  if ('pythonPath' in settings) {
-    settings = {...settings};
-    delete (settings as Settings & {pythonPath?: string}).pythonPath;
+/** Keep saved vault keys for the one-time migration of existing server data. */
+export function dockerConnectionSettings(settings: Settings): Settings {
+  const cleaned = {...settings};
+  for (const key of ['pythonPath', 'certificatePin', 'certificateAuthority'] as const) {
+    delete (cleaned as Settings & Partial<Record<typeof key, string>>)[key];
   }
-  if (!isDockerDesktop(environment) && settings.connectionMode === 'server') return settings;
-  // Initialize changed from settings.connectionMode !== 'local' || settings.backendUrl !== d….
-  const changed = settings.connectionMode !== 'local' || settings.backendUrl !== defaults.backendUrl;
-  // Return the configured fields.
-  return {...settings, connectionMode: 'local', backendUrl: defaults.backendUrl,
-    ...(changed ? {initialized: false} : {}),
-    ...(settings.connectionMode === 'server' ? {sessionIds: {}} : {}),
-    ...(isDockerDesktop(environment) ? {vaultKey: '/config/vault'} : {})};
+  if (settings.connectionProfiles) {
+    cleaned.connectionProfiles = {};
+    for (const mode of ['local', 'server'] as const) {
+      const profile = settings.connectionProfiles[mode];
+      if (profile) cleaned.connectionProfiles[mode] = {
+        backendUrl: profile.backendUrl, vaultKey: profile.vaultKey, username: profile.username ?? defaults.username
+      };
+    }
+  }
+  if (cleaned.connectionMode !== 'server') {
+    cleaned.connectionMode = 'local';
+    cleaned.backendUrl = defaults.backendUrl;
+  }
+  return cleaned;
 }
 
-// Define the quiz settings tab implementation.
+export function switchConnectionMode(settings: Settings, mode: Settings['connectionMode']) {
+  if (settings.connectionMode === mode) return;
+  const profiles = settings.connectionProfiles ??= {};
+  const {backendUrl, username, vaultKey} = settings;
+  profiles[settings.connectionMode] = {backendUrl, username, vaultKey};
+  Object.assign(settings, profiles[mode] ?? {
+    backendUrl: mode === 'local' ? defaults.backendUrl : '', username: defaults.username, vaultKey
+  }, {connectionMode: mode});
+}
+
 export class QuizSettingsTab extends PluginSettingTab {
   // Initialize this instance from the supplied arguments.
   constructor(app: App, private plugin: QuizPlugin) { super(app, plugin); }
   // Build the settings controls.
+  private monitor?: number;
+  hide() {
+    window.clearInterval(this.monitor);
+    this.monitor = undefined;
+  }
   display(): void {
+    this.hide();
     // Initialize el from this.containerEl.
     const el = this.containerEl;
     // Clear the contents of el.
@@ -67,61 +86,75 @@ export class QuizSettingsTab extends PluginSettingTab {
     // Add a 'h2' element to el.
     el.createEl('h2', {text: 'Markdown Quiz Generator'});
     // Add a 'p' element to el.
-    el.createEl('p', {text: 'The plugin automatically connects the backend to this Obsidian vault. Generation uses Ollama or API; code runs in Docker.'});
     const plugin = this.plugin;
     const settings = plugin.settings;
-    const status = el.createEl('p', {attr: {role: 'status'}});
-    const run = async (operation: () => Promise<unknown>, success: string) => {
-      try { const result = await operation(); status.textContent = typeof result === 'string' ? result : success; }
-      catch (error) { status.textContent = error instanceof Error ? error.message : String(error); }
+    el.createEl('h3', {text: 'Backend connection'});
+    const status = el.createEl('p', {text: plugin.connectionStatus, attr: {role: 'status'}});
+    const run = async (operation: () => Promise<unknown>) => {
+      try { await operation(); }
+      catch (error) { if (!status.isConnected) return; plugin.connectionStatus = error instanceof Error ? error.message : String(error); }
+      status.textContent = plugin.connectionStatus;
     };
-    if (!plugin.dockerDesktop) new Setting(el).setName('Connection mode').addDropdown(dropdown =>
-      dropdown.addOptions({local: 'Local Docker Desktop', server: 'Remote Docker Server'}).setValue(settings.connectionMode)
+    let polling = false;
+    this.monitor = window.setInterval(async () => {
+      if (plugin.connected && !polling) {
+        polling = true;
+        try { await plugin.testConnection(); } finally { polling = false; }
+      }
+      status.textContent = plugin.connectionStatus;
+    }, 5000);
+    new Setting(el).setName('Connection mode').addDropdown(dropdown =>
+      dropdown.addOptions({local: 'Local Docker', server: 'Remote Docker Server'}).setValue(settings.connectionMode)
         .onChange(async value => {
-          settings.connectionMode = value as Settings['connectionMode'];
-          if (value === 'local') settings.backendUrl = defaults.backendUrl;
-          settings.certificateAuthority = ''; settings.certificatePin = '';
-          plugin.connectionChanged(); await plugin.saveSettings(); this.display();
+          plugin.disconnectBackend(true);
+          switchConnectionMode(settings, value as Settings['connectionMode']);
+          await plugin.saveSettings(); this.display();
         }));
+    new Setting(el).setName('Connect when Obsidian opens').addToggle(toggle => toggle.setValue(settings.autoConnect)
+      .onChange(async enabled => { settings.autoConnect = enabled; await plugin.saveSettings(); }));
     if (settings.connectionMode === 'server') {
-      new Setting(el).setName('HTTPS server URL').addText(text => {
-        text.setValue(settings.backendUrl);
-        text.inputEl.onchange = async () => {
-          settings.backendUrl = text.getValue().trim();
-          plugin.connectionChanged(); await plugin.saveSettings();
+      const change = async (key: 'backendUrl' | 'username', value: string) => {
+        if (settings[key] === value.trim()) return;
+        plugin.disconnectBackend(true);
+        settings[key] = value.trim();
+        status.textContent = plugin.connectionStatus;
+        passwordInput.value = plugin.serverPassword;
+        await plugin.saveSettings();
+      };
+      new Setting(el).setName('Server URL').setDesc('Use the HTTPS quiz API address, usually on port 8765.')
+        .addText(t => { t.setPlaceholder('https://nas.example.org:8765').setValue(settings.backendUrl);
+          t.inputEl.onchange = () => void change('backendUrl', t.getValue()); });
+      new Setting(el).setName('Username').addText(t => { t.setValue(settings.username);
+        t.inputEl.onchange = () => void change('username', t.getValue()); });
+      let passwordInput: HTMLInputElement;
+      new Setting(el).setName('Password').addText(t => {
+        passwordInput = t.inputEl;
+        passwordInput.type = 'password';
+        t.setValue(plugin.serverPassword);
+        passwordInput.onchange = () => {
+          plugin.disconnectBackend();
+          plugin.serverPassword = t.getValue();
+          status.textContent = plugin.connectionStatus;
         };
       });
     } else if (!plugin.dockerDesktop) {
-      for (const [key, label] of [['autoStart', 'Start backend automatically'], ['stopOnExit', 'Stop owned backend on exit']] as const)
+      for (const [key, label] of [['autoStart', 'Start local backend on connect'], ['stopOnExit', 'Stop owned backend on exit']] as const)
         new Setting(el).setName(label).addToggle(toggle => toggle.setValue(settings[key]).onChange(async value => {
           settings[key] = value; await plugin.saveSettings(); await plugin.setShutdownPreference();
         }));
-      new Setting(el).setName('Local backend').addButton(b => b.setButtonText('Start').onClick(() =>
-        run(() => plugin.startBackend(), 'Backend ready.'))).addButton(b => b.setButtonText('Stop').onClick(() =>
-        run(() => plugin.stopBackend(), 'Backend stopped.')));
+      new Setting(el).setName('Local Docker service').addButton(b => b.setButtonText('Start').onClick(() =>
+        run(() => plugin.startBackend())))
+        .addButton(b => b.setButtonText('Stop').onClick(() => run(async () => {
+          await plugin.stopBackend(); plugin.disconnectBackend();
+        })));
     }
-    if (settings.connectionMode === 'server') {
-      new Setting(el).setName('Private CA certificate (PEM)').setDesc('For the generated CA, paste ca.crt from the server.')
-        .addTextArea(t => t.setValue(settings.certificateAuthority).onChange(async value => {
-          settings.certificateAuthority = value.trim(); plugin.api.resetConnection(); await plugin.saveSettings();
-        }));
-      new Setting(el).setName('Optional SHA-256 certificate fingerprint').addText(t =>
-        t.setValue(settings.certificatePin).onChange(async value => {
-          settings.certificatePin = value.trim(); plugin.api.resetConnection(); await plugin.saveSettings();
-        }));
-      let code = '';
-      new Setting(el).setName('Pairing code').addText(t => {
-        t.inputEl.type = 'password'; t.onChange(value => { code = value.trim(); });
-      }).addButton(b => b.setButtonText('Pair').onClick(() => run(() => plugin.credential('pair', code), 'Paired.')));
-    }
-    const connection = new Setting(el).setName('Connection').addButton(b => b.setButtonText('Test').onClick(async () => {
-      await run(async () => {
-        const h = await plugin.api.health();
-        return `API v${h.api_version} connected. Ollama ${h.ollama ? 'ready' : 'offline'}, sandbox ${h.sandbox ? 'ready' : 'offline'}.`;
-      }, 'Connected.');
-    }));
-    if (settings.connectionMode === 'server') connection.addButton(b => b.setButtonText('Renew').onClick(() => run(() => plugin.credential('renew'), 'Credential renewed.')))
-      .addButton(b => b.setButtonText('Disconnect').onClick(() => run(() => plugin.credential('revoke'), 'Credential revoked.')));
+    new Setting(el).setName('Connection').addButton(b => b.setButtonText('Connect').onClick(() => run(async () => {
+      status.textContent = 'Connecting…';
+      await plugin.connectBackend();
+      this.display();
+    }))).addButton(b => b.setButtonText('Disconnect').onClick(() => {
+      plugin.disconnectBackend(); status.textContent = plugin.connectionStatus;
+    })).addButton(b => b.setButtonText('Test Connection').onClick(() => run(() => plugin.testConnection())));
     renderApiSettings(el, plugin);
     renderModelPicker(el, this.plugin, 'multiple-choice');
     // Call renderModelPicker with el.

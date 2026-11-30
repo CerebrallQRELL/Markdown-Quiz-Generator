@@ -5,7 +5,7 @@
   "scripts": {
     "build": "tsc --noEmit && node esbuild.config.mjs",
     "dev": "node esbuild.config.mjs --watch",
-    "test": "node --test tests/lifecycle.cjs tests/transport.mjs && node tests/run.mjs"
+    "test": "node --test tests/lifecycle.cjs tests/transport.mjs tests/handoff.mjs && node tests/run.mjs"
   },
   "devDependencies": {
     "@codemirror/state": "^6.7.6",

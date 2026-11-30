@@ -54,7 +54,7 @@ async function localClient(run = docker) {
   requireLoopback(container);
   await run('exec', id, 'python', '/app/bootstrap_server.py', '--ready');
   try {
-    return JSON.parse(await run('exec', id, 'python', '-m', 'quiz_backend.credentials', '--desktop-client'));
+    return JSON.parse(await run('exec', id, 'python', '-m', 'quiz_backend.credentials', '--show-login'));
   } catch {
     throw new Error('Local credential setup failed. Rebuild the backend with docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build.');
   }

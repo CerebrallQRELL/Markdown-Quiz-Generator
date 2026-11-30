@@ -1,9 +1,11 @@
-"""Persistent pairing, revocation, expiration, and server certificate tests."""
+"""Persistent server login and TLS bootstrap tests."""
 import os
 import shutil
 import ssl
 import subprocess
 import unittest
+import base64
+import hmac
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -14,43 +16,29 @@ from quiz_backend.credentials import Credentials
 
 
 class BootstrapTests(unittest.TestCase):
-    def test_pairing_and_rotation(self):
+    def test_shared_login_overrides_existing_generated_account(self):
         with TemporaryDirectory() as folder:
-            store = Credentials(folder)
-            code = store.issue_code()
+            original = Credentials(folder).login()
+            with patch.dict(os.environ, {'QUIZ_LOGIN_PASSWORD': 'fixture-password'}):
+                self.assertEqual(Credentials(folder).login(), {'username': 'obsidian', 'password': 'fixture-password'})
+            self.assertEqual(Credentials(folder).login(), original)
+
+    def test_server_creation_and_restarts_keep_one_random_login(self):
+        with TemporaryDirectory() as folder, TemporaryDirectory() as other:
             with ThreadPoolExecutor(4) as pool:
-                tokens = list(filter(None, pool.map(store.pair, [code] * 4)))
-            self.assertEqual(len(tokens), 1)
-            token = tokens[0]
-            self.assertTrue(Credentials(folder).authorized(token))
-            second = store.pair(store.issue_code())
-            renewed = store.disconnect(token, renew=True)
-            self.assertFalse(store.authorized(token))
-            self.assertTrue(store.authorized(renewed))
-            self.assertTrue(store.disconnect(renewed))
-            self.assertFalse(store.authorized(renewed))
-            self.assertTrue(store.authorized(second))
-            self.assertNotIn(token.encode(), store.path.read_bytes())
-
-    def test_local_client_preserves_outstanding_pairing_code(self):
-        with TemporaryDirectory() as folder:
-            store = Credentials(folder)
-            code = store.issue_code()
-            local = store.issue_local_client()
-            self.assertTrue(store.authorized(local))
-            self.assertTrue(store.authorized(store.pair(code)))
-            self.assertNotIn(local.encode(), store.path.read_bytes())
-
-    def test_expired_or_locked_code(self):
-        with TemporaryDirectory() as folder:
-            store = Credentials(folder)
-            with patch('quiz_backend.credentials.time.time', return_value=0):
-                code = store.issue_code()
-            self.assertIsNone(store.pair(code))
-            code = store.issue_code()
-            for _ in range(8):
-                self.assertIsNone(store.pair('incorrect'))
-            self.assertIsNone(store.pair(code))
+                accounts = list(pool.map(Credentials, [folder] * 4))
+            store = accounts[0]
+            self.assertTrue(all(a.login() == store.login() for a in accounts))
+            self.assertNotEqual(store.password, Credentials(other).password)
+            header = 'Basic ' + base64.b64encode(f'{store.username}:{store.password}'.encode()).decode()
+            self.assertTrue(store.authorized(header))
+            self.assertFalse(store.authorized(header[:-1]))
+            self.assertFalse(store.authorized(''))
+            Path(folder, 'ca.crt').write_text('public CA')
+            authority = store.authority()
+            self.assertEqual(authority['signature'], hmac.digest(store.password.encode(),
+                             authority['ca'].encode(), 'sha256').hex())
+            self.assertNotIn(store.password, str(authority))
 
     @unittest.skipUnless(shutil.which('openssl'), 'Requires OpenSSL')
     def test_certificates_persist_and_match_hostname(self):

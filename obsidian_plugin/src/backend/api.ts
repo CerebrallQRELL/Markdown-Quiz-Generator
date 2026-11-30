@@ -1,5 +1,5 @@
 /** HTTP transport, active-vault connection and response validation. */
-import { sendJson } from './transport';
+import { ServerTransport } from './transport';
 // Import types from ../types.
 import type { QuizAction, QuizSession, Catalog, Health, Settings, VaultConnection } from '../types';
 
@@ -23,8 +23,6 @@ export function validateResponse(path: string, value: unknown): void {
   let valid = true;
   if (path === '/ready') {
     valid = value.ready === true && value.api_version === 1;
-  } else if (path === '/auth/pair' || path === '/auth/renew') {
-    valid = typeof value.credential === 'string' && value.credential.length >= 32;
   } else if (path === '/vault/connect') {
     // Both fields are needed to associate the connection with the active vault.
     valid = typeof value.vault_id === 'string' && typeof value.vault_path === 'string';
@@ -69,6 +67,20 @@ export function validateResponse(path: string, value: unknown): void {
 export class QuizClient {
   // Track vault id.
   private vaultId = '';
+  private enabled = true;
+  private transport = new ServerTransport();
+  private requests = new AbortController();
+
+  setEnabled(enabled: boolean) {
+    this.enabled = enabled;
+    this.resetConnection();
+  }
+
+  async testConnection() {
+    if (this.password()) return this.request<Health>('/health', undefined, false, 8, true);
+    await this.request('/ready', undefined, false);
+    return null;
+  }
   // A catalog started before a committed edit may still be in flight.
   private catalogRevision = 0;
   // Track scope.
@@ -81,6 +93,9 @@ export class QuizClient {
   private connecting: Promise<void> | null = null;
   /** Forget the handshake and invalidate work started under the old connection. */
   resetConnection() {
+    this.requests.abort();
+    this.transport = new ServerTransport();
+    this.requests = new AbortController();
     this.revision++;
     // Update this.vaultId.
     this.vaultId = ''; this.scope = ''; this.connecting = null;
@@ -88,163 +103,116 @@ export class QuizClient {
   // Track pending.
   private pending = new Map<string, Promise<unknown>>();
   /** Read current settings, credentials and vault through callbacks so later requests see changes. */
-  constructor(private settings: () => Settings, private token: () => string = () => '', private vault: () => string = () => '',
+  constructor(private settings: () => Settings, private password: () => string = () => '', private installation: () => string = () => '',
     private prepareLocal?: () => Promise<void>) {}
 
   /** Request a JSON result of type T. Omit body for a GET or supply data for a POST. */
-  async call<T>(path: string, body?: unknown): Promise<T> {
-    // Return this.request<T>(path, body, true).
+  async call<T>(path: string, body?: unknown, passive = false): Promise<T> {
+    if (!this.enabled) throw new Error('Disconnected. Open Markdown Quiz Generator settings and select Connect.');
     const initial = this.settings();
-    if (this.prepareLocal && initial.connectionMode === 'local' && !this.token() && !['/auth/pair', '/ready'].includes(path)) {
+    if (this.prepareLocal && initial.connectionMode === 'local' && !this.password() && path !== '/ready') {
       const {backendUrl, vaultKey} = initial;
       await this.prepareLocal();
       const current = this.settings();
-      if (current.connectionMode !== 'local' || current.backendUrl !== backendUrl || current.vaultKey !== vaultKey)
+      if (!this.enabled || current.connectionMode !== 'local' || current.backendUrl !== backendUrl || current.vaultKey !== vaultKey)
         throw new Error('Connection changed during local setup.');
     }
-    return this.request<T>(path, body, true);
+    return this.request<T>(path, body, !passive, undefined, passive);
   }
 
   /** Connect the vault if needed, send the request and validate its reply. reconnect permits one retry after an expired handshake. */
-  private async request<T>(path: string, body: unknown, reconnect: boolean): Promise<T> {
-    // Initialize settings from this.settings().
+  private async request<T>(path: string, body: unknown, reconnect: boolean, timeout?: number, passive = false): Promise<T> {
     const settings = this.settings();
-    // Initialize base from settings.backendUrl.replace(/\/$/, '').
     const base = settings.backendUrl.replace(/\/$/, '');
-    // Initialize token from this.token().
-    const token = this.token(), vault = this.vault();
-    // Initialize scope from this.scopeKey(settings, token, vault).
-    const scope = this.scopeKey(settings, token, vault);
-    // Initialize timeoutSeconds from settings.timeoutSeconds.
-    const timeoutSeconds = path === '/ready' ? 2 : settings.timeoutSeconds;
-    // Initialize payload from body === undefined ? undefined : JSON.stringify(body).
+    const password = this.password(), clientKey = this.installation();
+    const scope = this.scopeKey(settings, password, clientKey);
+    const timeoutSeconds = timeout ?? (path === '/ready' ? 2 : settings.timeoutSeconds);
     const payload = body === undefined ? undefined : JSON.stringify(body);
-    // Initialize url from new URL(base).
-    const url = new URL(base);
-    // Initialize loopback from ['127.0.0.1', 'localhost'].includes(url.hostname).
+    let url: URL;
+    try { url = new URL(base); }
+    catch { throw new Error('Enter the complete HTTPS server URL in plugin settings.'); }
     const loopback = ['127.0.0.1', 'localhost'].includes(url.hostname);
     if (url.username || url.password || url.search || url.hash || url.protocol !== 'https:' ||
         (settings.connectionMode === 'local' && !loopback)) throw new Error('Use an HTTPS backend URL. Local Docker requires loopback.');
-    const publicRequest = ['/auth/pair', '/ready'].includes(path);
-    if (!publicRequest && !token) throw new Error('Pair with the backend in plugin settings.');
-    // Take this branch when scope !== this.scope.
+    if (path !== '/ready' && (!password || !settings.username)) throw new Error('Enter the server username and password in plugin settings.');
     if (scope !== this.scope) { this.resetConnection(); this.scope = scope; }
-    // Initialize revision from this.revision.
     const revision = this.revision;
-    // Define the current callback.
-    const current = () => revision === this.revision && scope === this.scopeKey(this.settings(), this.token(), this.vault());
-    // Define the switched callback.
+    const current = () => revision === this.revision && scope === this.scopeKey(this.settings(), this.password(), this.installation());
     const switched = () => new Error('Connection settings changed. Retry on the current backend.');
-    // Take this branch when !path.startsWith('/auth/') && !['/ready', '/vault/connect', '/health'].includes(path) ….
-    if (!path.startsWith('/auth/') && !['/ready', '/vault/connect', '/health'].includes(path) && vault && !this.vaultId) {
-      // Initialize connectionBody from settings.connectionMode === 'server' ? {vault_key: settings.vaul….
-      const connectionBody = {vault_key: settings.vaultKey};
-      // Take this branch when !this.connecting.
+    if (!['/ready', '/vault/connect'].includes(path) && !passive && !this.vaultId) {
+      const connectionBody = {vault_key: settings.vaultKey, client_key: clientKey};
       if (!this.connecting) {
-        // Initialize connecting from this.call<VaultConnection>('/vault/connect', connectionBody) .th…(…).
         const connecting = this.call<VaultConnection>('/vault/connect', connectionBody)
           .then(value => {
-            // Take this branch when !current().
             if (!current()) throw switched();
-            // Update this.vaultId.
             this.vaultId = value.vault_id; this.vaultEpoch++;
           })
           .finally(() => { if (this.connecting === connecting) this.connecting = null; });
-        // Update this.connecting.
         this.connecting = connecting;
       }
       await this.connecting;
     }
-    // A handshake can outlive a token, server, or vault switch. Keep every
+    // Settings can change while a handshake is pending. Keep every
     // continuation bound to the credentials and payload captured before it.
     if (!current()) throw switched();
-    // Initialize requestVault from this.vaultId.
     const requestVault = this.vaultId, requestEpoch = this.vaultEpoch;
-    // Initialize key from JSON.stringify([revision, requestVault, path, payload]).
-    const key = JSON.stringify([revision, requestVault, path, payload, path === '/quiz/catalog' ? this.catalogRevision : 0]);
-    // Initialize existing from this.pending.get(key).
+    const key = JSON.stringify([revision, requestVault, passive, path, payload, path === '/quiz/catalog' ? this.catalogRevision : 0]);
     const existing = this.pending.get(key);
-    // Take this branch when existing.
     if (existing) return existing as Promise<T>;
-    // Reserve request for the result.
     let request!: Promise<T>;
-    // Update request.
     request = (async () => {
-      // Reserve response for the result.
       let response;
-      // Handle errors raised by this operation.
       try {
-        // Update response.
-        response = await sendJson({url: base + '/api/v1' + path, method: body === undefined ? 'GET' : 'POST',
-          // Supply content type for the enclosing object.
-          ca: settings.certificateAuthority, pin: settings.certificatePin, timeout: timeoutSeconds * 1000, body: payload,
-          // Supply headers for the enclosing object.
-          headers: {...(token ? {Authorization: `Bearer ${token}`} : {}),
-            ...(requestVault && path !== '/vault/connect' ? {'X-Quiz-Vault': requestVault} : {})}});
+        response = await this.transport.send({url: base + '/api/v1' + path, method: body === undefined ? 'GET' : 'POST',
+          signal: this.requests.signal, base, password, timeout: timeoutSeconds * 1000, body: payload,
+          headers: {...(password && path !== '/ready' ? {Authorization: 'Basic ' + Buffer.from(settings.username + ':' + password).toString('base64')} : {}),
+            ...(requestVault && path !== '/vault/connect' ? {'X-Quiz-Vault': requestVault} : {}),
+            ...(!reconnect && !passive && requestVault ? {'X-Quiz-Reconnect': '1'} : {})}});
       } catch (error) {
-        // Take this branch when !current().
         if (!current()) throw switched();
-        // Take this branch when requestEpoch === this.vaultEpoch.
         if (requestEpoch === this.vaultEpoch) this.vaultId = '';
-        // Report the failure to the caller.
         throw new Error(`Quiz backend is not available. ${base}: ${errorMessage(error)}`);
       }
-      // Take this branch when !current().
       if (!current()) throw switched();
-      // Reserve value for the result.
       let value: unknown;
-      // Handle errors raised by this operation.
       try { value = JSON.parse(response.text); }
       catch { throw new Error('Backend returned invalid JSON. Check its address and version.'); }
-      // Take this branch when response.status === 409 && object(value) && value.error === 'Vau….
       if (response.status === 409 && object(value) &&
             value.error === 'Vault connection expired. Reconnect the plugin.') {
-        // Take this branch when requestEpoch === this.vaultEpoch.
         if (requestEpoch === this.vaultEpoch) this.vaultId = '';
-        // Take this branch when reconnect && requestVault && vault && path !== '/vault/connect'.
-        if (reconnect && requestVault && vault && path !== '/vault/connect') {
+        if (reconnect && requestVault && clientKey && path !== '/vault/connect') {
           // This specific response is emitted before dispatch, so no generation
           // or answer was performed. Release our entry before reconnecting: the
           // server assigns the same vault ID, which would otherwise await itself.
           if (this.pending.get(key) === request) this.pending.delete(key);
-          // Return this.request(…).
           return this.request<T>(path, payload === undefined ? undefined : JSON.parse(payload), false);
         }
       }
-      // Take this branch when response.status >= 400.
       if (response.status >= 400) throw new Error(object(value) && typeof value.error === 'string' ? value.error : 'Backend request failed.');
-      // Call validateResponse with path.
       validateResponse(path, value);
       // A post-sync filter refresh must read the new index even with identical filters.
       if (path === '/sync' || path === '/sync/file' || path === '/sync/manifest') this.catalogRevision++;
-      // Return value as T.
       return value as T;
     })();
-    // Keep a request in flight after a UI timeout
-    // after a UI timeout, so another click cannot start the same work twice.
+    // Keep pending work after a UI timeout so a second click cannot start it twice.
     this.pending.set(key, request);
     void request.finally(() => {
-      // Take this branch when this.pending.get(key) === request.
       if (this.pending.get(key) === request) this.pending.delete(key);
     }).catch(() => {});
-    // Reserve timer for the result.
     let timer: number | undefined;
     // Ensure cleanup runs on every exit.
     try {
-      // Return await Promise.race([request, new Promise<never>((_, reject) => {….
       return await Promise.race([request, new Promise<never>((_, reject) => {
-        // Update timer.
         timer = window.setTimeout(() => reject(new Error('Backend request timed out. Work may still be finishing; retry shortly.')),
           (path === '/libraries' && body !== undefined ? Math.max(330, timeoutSeconds) : timeoutSeconds) * 1000);
       })]);
     } finally { if (timer !== undefined) window.clearTimeout(timer); }
   }
 
-  /** Combine the settings, token and vault that identify a connection. A change requires a fresh handshake. */
-  private scopeKey(settings: Settings, token: string, vault: string) {
-    // Return JSON.stringify(…).
+  /** Combine the account, installation and server that identify a connection. A change requires a fresh handshake. */
+  private scopeKey(settings: Settings, password: string, clientKey: string) {
     return JSON.stringify([settings.backendUrl.replace(/\/$/, ''), settings.connectionMode,
-      settings.vaultKey, settings.certificateAuthority, settings.certificatePin, token, vault]);
+      settings.vaultKey, settings.username, password, clientKey]);
   }
 
   /** Send a session action and its input, returning the updated quiz state for the view. */
@@ -252,9 +220,9 @@ export class QuizClient {
   /** Ask which sources match the supplied filters and return their catalog summary. */
   catalog(body: unknown) { return this.call<Catalog>('/quiz/catalog', body); }
   /** Read server health and reject servers missing the session features the plugin uses. */
-  async health() {
+  async health(passive = false) {
     // Initialize health from await this.call<Health>('/health').
-    const health = await this.call<Health>('/health');
+    const health = await this.call<Health>('/health', undefined, passive);
     // Take this branch when !health.capabilities?.includes('shared-sessions-v2') || !health.….
     if (!health.capabilities?.includes('shared-sessions-v2') || !health.capabilities?.includes('session-models')) throw new Error('The backend lacks required quiz features. Update the Docker image and plugin together.');
     // Return health.

@@ -32,6 +32,8 @@ from quiz_backend.notes.parser import parse_markdown, digest, normalize_code
 class APITests(unittest.TestCase):
     # Prepare isolated state for each test.
     def setUp(self):
+        self.enterContext(patch('quiz_backend.quiz.term_quiz.request_json',
+                                return_value={'wrong_answers': ['Alternative A', 'Alternative B', 'Alternative C']}))
         # Use TemporaryDirectory() to obtain temp.
         self.temp = TemporaryDirectory()
         # Register temp cleanup for test cleanup.
@@ -301,10 +303,32 @@ class APITests(unittest.TestCase):
         # Verify self.api.connect_vault(dict(vault_key=str(roots[0])))['vault_id'] matches ids[0].
         self.assertEqual(self.api.connect_vault(dict(vault_key=str(roots[0])))['vault_id'], ids[0])
 
+    def test_copied_settings_can_only_claim_existing_progress_once(self):
+        from uuid import uuid4
+        old = self.api.connect_vault({'vault_key': '/config/vault'})
+        vault = self.api.vaults[old['vault_id']]
+        vault.sync_file({'source_file': 'same.md', 'content': '#quiz\nOriginal:: Existing study data'})
+        original = {'vault_key': '/config/vault', 'client_key': str(uuid4())}
+        clone = {**original, 'client_key': str(uuid4())}
+        first = self.api.activate_client(original)['vault_id']
+        self.assertIs(self.api.request_target(first), vault)
+        second = self.api.activate_client(clone)['vault_id']
+        self.assertEqual(self.api.request_target(second).stats()['total'], 0)
+        self.assertIs(self.api.request_target(first, passive=True), vault)
+        self.assertEqual(self.api.active_lease, second)
+        with self.assertRaises(APIError):
+            self.api.request_target(first)
+        restored = QuizAPI(QuizBackend(self.api.backend.settings))
+        second = restored.activate_client(clone)['vault_id']
+        self.assertEqual(restored.request_target(second).stats()['total'], 0)
+        first = restored.activate_client(original)['vault_id']
+        self.assertEqual(restored.request_target(first).stats()['total'], 1)
+
     def test_expired_vault_and_origin(self):
         from quiz_backend.credentials import Credentials
         credentials = Credentials(self.root)
-        token = credentials.pair(credentials.issue_code())
+        import base64
+        token = base64.b64encode(f'{credentials.username}:{credentials.password}'.encode()).decode()
         server = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(self.api, credentials))
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
@@ -313,5 +337,5 @@ class APITests(unittest.TestCase):
         url = f'http://127.0.0.1:{server.server_port}/api/v1/tags'
         for headers, status in [({'X-Quiz-Vault': 'expired'}, 409), ({'Origin': 'https://untrusted.example'}, 403)]:
             with self.assertRaises(HTTPError) as caught:
-                urlopen(Request(url, headers={**headers, 'Authorization': 'Bearer ' + token}))
+                urlopen(Request(url, headers={**headers, 'Authorization': 'Basic ' + token}))
             self.assertEqual(caught.exception.code, status)

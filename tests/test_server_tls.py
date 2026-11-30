@@ -1,6 +1,7 @@
 """Verify HTTPS at the real HTTP boundary without Docker or Ollama."""
 # Load io.
 import io
+import base64
 # Load json.
 import json
 # Load os.
@@ -87,7 +88,7 @@ class ServerTLSTests(unittest.TestCase):
                     # An unfinished TLS handshake must not block other clients.
                     with socket.create_connection(('127.0.0.1', server.server_port), timeout=3):
                         # Use Request(…) to obtain req.
-                        req = Request(base + '/vault/connect', data=b'{"vault_key":"test"}',
+                        req = Request(base + '/vault/connect', data=b'{"vault_key":"test","client_key":"bce67091-cd88-4b37-8443-d33930a3803c"}',
                             headers={'Content-Type': 'application/json'})  # Supply headers, Content-Type.
                         # Keep self.assertRaises(HTTPError) active for this block.
                         with self.assertRaises(HTTPError) as error:
@@ -97,12 +98,9 @@ class ServerTLSTests(unittest.TestCase):
                         self.assertEqual(error.exception.code, 401)
                         # Call req.add_header with 'Authorization'.
                         from quiz_backend.credentials import Credentials
-                        code = Credentials(root).issue_code()
-                        pair = Request(base + '/auth/pair', data=json.dumps({'code': code}).encode(),
-                                       headers={'Content-Type': 'application/json'})
-                        with urlopen(pair, context=context, timeout=3) as response:
-                            token = json.load(response)['credential']
-                        req.add_header('Authorization', 'Bearer ' + token)
+                        login = Credentials(root)
+                        encoded = base64.b64encode(f'{login.username}:{login.password}'.encode()).decode()
+                        req.add_header('Authorization', 'Basic ' + encoded)
                         # Keep urlopen(req, context=context, timeout=3) active for this block.
                         with urlopen(req, context=context, timeout=3) as response:
                             # Call assertTrue with json.load(response)['vault_id'].

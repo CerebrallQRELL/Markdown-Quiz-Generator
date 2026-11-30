@@ -158,7 +158,7 @@ export class QuizView extends ItemView {
   private async checkHealth() {
     const previous = this.health;
     try {
-      const health = await this.plugin.api.health();
+      const health = await this.plugin.api.health(true);
       if (this.alive && !this.connecting && this.health === previous) {
         this.health = health;
         this.paintHealth();
@@ -287,7 +287,7 @@ export class QuizView extends ItemView {
     // Handle errors raised by this operation.
     try {
       // Initialize status from await this.plugin.api.call<RegenerationStatus>('/sync/status').
-      const status = await this.plugin.api.call<RegenerationStatus>('/sync/status');
+      const status = await this.plugin.api.call<RegenerationStatus>('/sync/status', undefined, true);
       // Take this branch when !this.alive || revision !== this.generationRevision.
       if (!this.alive || revision !== this.generationRevision) return;
       // Take this branch when ![status.pending, status.failed, status.ready, status.waiting ??….

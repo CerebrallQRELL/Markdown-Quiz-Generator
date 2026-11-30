@@ -67,13 +67,13 @@ test('desktop credentials are obtained only from the designated loopback backend
     assert.equal(action, 'exec');
     assert.equal(args[0], id);
     commands.push(args.at(-1));
-    return JSON.stringify({ca: 'test-ca', credential: 'test-credential'});
+    return JSON.stringify({username: 'quiz', password: 'test-password'});
   };
   await assert.rejects(localClient(run), /loopback/);
   assert.deepEqual(commands, []);
   host = '127.0.0.1';
-  assert.equal((await localClient(run)).ca, 'test-ca');
-  assert.deepEqual(commands, ['--ready', '--desktop-client']);
+  assert.equal((await localClient(run)).password, 'test-password');
+  assert.deepEqual(commands, ['--ready', '--show-login']);
 });
 
 test('owned lifetime spans all clients and an unexpected disconnect', async () => {

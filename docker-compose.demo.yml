@@ -24,8 +24,9 @@ services:
     restart: unless-stopped
     entrypoint: [python, /app/run_demo_backend.py]
     environment:
-      QUIZ_HOSTNAME: localhost
-      MQ_DEMO_PAIRING: "1"
+      QUIZ_HOSTNAME: ${QUIZ_HOSTNAME:-localhost}
+      QUIZ_PUBLIC_PORT: ${QUIZ_HOST_PORT:-8765}
+      MQ_DESKTOP_LOGIN: "1"
       OLLAMA_URL: http://ollama:11434
       OLLAMA_MODEL: ${MULTIPLE_CHOICE_MODEL:-qwen2.5:3b}
       VAULT_PATH: /config/vault
@@ -34,16 +35,17 @@ services:
       QUIZ_RUNNER_SOCKET: /run/quiz-runner/runner.sock
       QUIZ_RUNNER_TOKEN_FILE: /run/quiz-runner/token
     volumes:
-      - desktop-pairing:/run/quiz-desktop
+      - desktop-login:/run/quiz-desktop
       - security:/certs
       - desktop:/config:ro
       - study:/data
       # The API and desktop use loopback for quiz traffic. Docker execution
       # uses an authenticated socket in a separate, read-only mounted channel.
       - runner-channel:/run/quiz-runner:ro
-    # The browser desktop uses this namespace. The quiz API itself binds only
-    # to loopback inside it, and is never published to the host or LAN.
     ports:
+      - target: 8765
+        published: "${QUIZ_HOST_PORT:-8765}"
+        host_ip: ${QUIZ_BIND_ADDRESS:-127.0.0.1}
       - "127.0.0.1:3180:3000"
     depends_on:
       init:
@@ -79,7 +81,7 @@ services:
       SELKIES_ALLOWED_ORIGINS: http://localhost:3180,http://127.0.0.1:3180
     volumes:
       - desktop:/config
-      - desktop-pairing:/run/quiz-desktop:ro
+      - desktop-login:/run/quiz-desktop:ro
     shm_size: 1gb
     depends_on:
       backend:
@@ -89,4 +91,4 @@ volumes:
   desktop:
   study:
   security:
-  desktop-pairing:
+  desktop-login:

@@ -23,6 +23,10 @@ import os
 from pathlib import Path, PurePosixPath
 # Load ssl.
 import ssl
+import secrets
+import sqlite3
+from contextlib import closing
+from uuid import UUID
 # Load tempfile.
 import tempfile
 # Load threading.
@@ -119,6 +123,9 @@ class QuizAPI:
                                         cloud_hosts=tuple(host.strip().lower() for host in hosts if host.strip()))
         # Prepare vaults for this operation.
         self.vaults = {}
+        self.connections = {}
+        self.lease_id = None
+        self.active_lease = None
         # Use threading.RLock() to obtain lock.
         self.lock = threading.RLock()
         # Use QuizEngine(backend) to obtain engine.
@@ -148,6 +155,55 @@ class QuizAPI:
         if not key.strip():
             raise APIError('A stable vault key is required.')
         identity = digest(key)
+        return self._open_vault(identity)
+
+    def activate_client(self, data):
+        client_key = string(data, 'client_key', limit=36)
+        try:
+            client = UUID(client_key)
+        except ValueError:
+            raise APIError('Invalid plugin installation ID.') from None
+        if client.version != 4 or str(client) != client_key:
+            raise APIError('Invalid plugin installation ID.')
+        device = digest(client_key)
+        legacy = digest(string(data, 'vault_key', limit=200))
+        folder = Path(self.backend.settings.data_path)
+        with self.lock:
+            # The first installation upgrading an existing workspace retains its progress.
+            # A copied plugin configuration on another device gets its own workspace.
+            with closing(sqlite3.connect(folder / 'workspaces.sqlite3')) as db, db:
+                db.execute("CREATE TABLE IF NOT EXISTS workspaces (device TEXT PRIMARY KEY, vault TEXT UNIQUE)")
+                row = db.execute("SELECT vault FROM workspaces WHERE device=?", (device,)).fetchone()
+                if row:
+                    identity = row[0]
+                else:
+                    identity = digest('installation:' + client_key)
+                    if (folder / 'vaults' / legacy).is_dir() and not db.execute(
+                            "SELECT 1 FROM workspaces WHERE vault=?", (legacy,)).fetchone():
+                        identity = legacy
+                    db.execute("INSERT INTO workspaces VALUES (?, ?)", (device, identity))
+            connection = self._open_vault(identity)
+            target = self.vaults[identity]
+            if target.lease_id is None:
+                target.lease_id = secrets.token_urlsafe(32)
+                self.connections[target.lease_id] = target
+            self.active_lease = target.lease_id
+            return {**connection, 'vault_id': target.lease_id}
+
+    def request_target(self, lease, reconnect=False, passive=False):
+        with self.lock:
+            if not lease:
+                raise APIError('Connect a vault first.', 403)
+            target = self.connections.get(lease)
+            if target is None or (lease != self.active_lease and not (reconnect or passive)):
+                raise APIError('Vault connection expired. Reconnect the plugin.', 409)
+            # Another client may have connected between a retry's handshake and its
+            # request. Select this verified lease and capture its target atomically.
+            if not passive:
+                self.active_lease = lease
+            return target
+
+    def _open_vault(self, identity):
         root = Path(self.backend.settings.data_path) / 'notes' / identity
         root.mkdir(parents=True, exist_ok=True)
         # Keep lock active for this block.
@@ -805,11 +861,9 @@ def make_handler(api, credentials):
                 if not route.startswith('/api/v1/'):
                     raise APIError('Use /api/v1.', 404)
                 route = route[len('/api/v1'):]
-                bearer = self.headers.get('Authorization', '').partition(' ')
-                credential = bearer[2] if bearer[0] == 'Bearer' else ''
-                public = (method, route) in {('GET', '/ready'), ('POST', '/auth/pair')}
-                if not public and not credentials.authorized(credential):
-                    raise APIError('Pair this client with the backend.', 401)
+                public = method == 'GET' and route in ('/ready', '/auth/authority')
+                if not public and not credentials.authorized(self.headers.get('Authorization', '')):
+                    raise APIError('Incorrect server username or password.', 401)
                 if self.headers.get('Origin') not in (None, 'app://obsidian.md'):
                     # Report APIError.
                     raise APIError('Browser origin is not allowed.', 403)
@@ -844,33 +898,18 @@ def make_handler(api, credentials):
                         raise APIError('Expected a JSON object.')
                 if method == 'GET' and route == '/ready':
                     result = dict(ready=True, api_version=1)
-                elif method == 'POST' and route == '/auth/pair':
-                    issued = credentials.pair(data.get('code'))
-                    if not issued:
-                        raise APIError('Invalid, expired, consumed or rate-limited pairing code.', 403)
-                    result = dict(credential=issued)
-                elif method == 'POST' and route in ('/auth/revoke', '/auth/renew'):
-                    renewed = credentials.disconnect(credential, renew=route == '/auth/renew')
-                    if not renewed:
-                        raise APIError('Credential already revoked.', 401)
-                    result = dict(ok=True) if renewed is True else dict(credential=renewed)
+                elif method == 'GET' and route == '/auth/authority':
+                    result = credentials.authority()
                 elif method == 'POST' and route == '/vault/connect':
-                    result = api.connect_vault(data)
-                # Take this branch when method == 'POST' and route == '/admin/restart'.
-                else:  # Use the alternative path when the preceding condition does not apply.
-                    # Use self.headers.get('X-Quiz-Vault') to obtain vault_id.
-                    vault_id = self.headers.get('X-Quiz-Vault')
-                    # Choose target based on vault_id.
-                    target = api.vaults.get(vault_id) if vault_id else api
-                    # Enforce the following requirement: Vault connection expired. Reconnect the plugin.
-                    if target is None:
-                        # Report APIError.
-                        raise APIError('Vault connection expired. Reconnect the plugin.', 409)
-                    # Enforce the following requirement: Connect a vault first.
-                    if not vault_id and route != '/health':
-                        # Report APIError.
-                        raise APIError('Connect a vault first.', 403)
-                    # Use target.dispatch(method, route, data) to obtain result.
+                    result = api.activate_client(data)
+                elif method == 'GET' and route == '/health' and not self.headers.get('X-Quiz-Vault'):
+                    # Passive status probes must never activate a different client.
+                    result = api.dispatch(method, route, data)
+                else:
+                    status_probe = method == 'GET' and (route in ('/health', '/sync/status')
+                                                         or route.startswith('/models/pull/'))
+                    target = api.request_target(self.headers.get('X-Quiz-Vault'), passive=status_probe,
+                                                reconnect=self.headers.get('X-Quiz-Reconnect') == '1')
                     result = target.dispatch(method, route, data)
             except APIError as exc:  # Handle APIError from the preceding operation.
                 # Prepare (status, result) for this operation.

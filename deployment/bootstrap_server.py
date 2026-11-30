@@ -3,7 +3,6 @@ import os
 from pathlib import Path
 import re
 import ssl
-import hashlib
 import json
 from ipaddress import ip_address
 import subprocess
@@ -70,22 +69,20 @@ def main():
             if json.load(reply).get('ready') is not True:
                 raise RuntimeError('Backend is starting')
         return
-    host = (folder / 'hostname').read_text() if '--pair' in sys.argv else prepare_security(folder)
-    fingerprint = hashlib.sha256(ssl.PEM_cert_to_DER_cert(Path('/certs/server.crt').read_text())).hexdigest()
-    code = Credentials('/certs').issue_code()
+    host = prepare_security(folder)
+    login = Credentials(folder).login()
     authority = f'[{host}]' if ':' in host else host
     public_port = os.getenv('QUIZ_PUBLIC_PORT', '8765')
-    print(f'HTTPS endpoint https://{authority}:{public_port}  Certificate SHA-256 {fingerprint}', flush=True)
-    print(f'Pairing code (valid for ten minutes, single use): {code}', flush=True)
-    if os.getenv('MQ_DEMO_PAIRING') == '1':
-        # Only the paired demo desktop receives this volume. Never share the CA private key.
-        target = Path('/run/quiz-desktop/pairing.json')
+    print(f'Quiz API https://{authority}:{public_port}', flush=True)
+    print('Read the plugin username and password inside the backend container with '
+          'python -m quiz_backend.credentials --show-login', flush=True)
+    if os.getenv('MQ_DESKTOP_LOGIN') == '1':
+        # Only the bundled desktop mounts this volume, read-only.
+        target = Path('/run/quiz-desktop/login.json')
         temporary = target.with_suffix('.tmp')
-        temporary.write_text(json.dumps({'ca': (folder / 'ca.crt').read_text(), 'code': code}))
+        temporary.write_text(json.dumps(login))
         temporary.chmod(0o644)
         temporary.replace(target)
-    if '--pair' in sys.argv:
-        return
     from quiz_backend.api import main as serve
     serve(['--host', '0.0.0.0', '--port', '8765', '--tls-cert', '/certs/server.crt',
            '--tls-key', '/certs/server.key'])

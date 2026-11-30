@@ -34,22 +34,22 @@ import { renderFilters } from '../src/quiz/filters';
 import { QuizView } from '../src/views/QuizView';
 
 // Import dependencies from ../src/settings/settings.
-import { defaults, dockerConnectionSettings } from '../src/settings/settings';
+import { defaults, dockerConnectionSettings, switchConnectionMode } from '../src/settings/settings';
 // Import dependencies from ../src/main.
 import QuizPlugin, { DevelopmentBuildReloader } from '../src/main';
 
 const secretClient = Object.create(QuizPlugin.prototype);
-secretClient.settings = {backendUrl: 'https://127.0.0.1:8765', vaultKey: 'vault-a', certificateAuthority: '', certificatePin: ''};
+secretClient.settings = {backendUrl: 'https://127.0.0.1:8765', vaultKey: 'vault-a', connectionMode: 'server', username: 'quiz'};
 const secretIds: string[] = [];
 secretClient.app = {secretStorage: {getSecret(id: string) {
   assert.match(id, /^[a-z0-9-]{1,64}$/);
   secretIds.push(id);
   return 'stored-token';
 }}};
-assert.equal(secretClient.apiToken, 'stored-token');
-assert.equal(secretClient.apiToken, 'stored-token');
+assert.equal(secretClient.serverPassword, 'stored-token');
+assert.equal(secretClient.serverPassword, 'stored-token');
 secretClient.settings.vaultKey = 'vault-b';
-assert.equal(secretClient.apiToken, 'stored-token');
+assert.equal(secretClient.serverPassword, 'stored-token');
 assert.equal(secretIds[0], secretIds[1]);
 assert.notEqual(secretIds[0], secretIds[2]);
 
@@ -57,25 +57,27 @@ assert.notEqual(secretIds[0], secretIds[2]);
 const savedConnection = {...defaults, connectionMode: 'server' as const, backendUrl: 'https://old.example.test',
   // Supply python path for the enclosing object.
   pythonPath: 'C:/Python/python.exe', initialized: true, sessionIds: {sidebar: 'server-session'}};
-// Initialize dockerSettings from dockerConnectionSettings(savedConnection, {MQ_DOCKER_DESKTOP: '1'}).
-const dockerSettings = dockerConnectionSettings(savedConnection, {MQ_DOCKER_DESKTOP: '1'});
+// Initialize dockerSettings from dockerConnectionSettings(savedConnection).
+const dockerSettings = dockerConnectionSettings(savedConnection);
 // Call assert.equal with dockerSettings.connectionMode.
-assert.equal(dockerSettings.connectionMode, 'local');
-// Call assert.equal with dockerSettings.backendUrl.
-assert.equal(dockerSettings.backendUrl, 'https://127.0.0.1:8765');
-// Call assert.equal with dockerSettings.pythonPath.
-assert.equal(dockerSettings.autoStart, false);
-// Call assert.deepEqual with dockerSettings.sessionIds.
-assert.deepEqual(dockerSettings.sessionIds, {}, 'Switching from an old server must not resume its sessions');
-// Call assert.equal with dockerSettings.initialized.
-assert.equal(dockerSettings.initialized, false);
-// Call assert.equal with dockerConnectionSettings(savedConnection, {}).
-assert.equal(dockerConnectionSettings(savedConnection, {}).backendUrl, savedConnection.backendUrl);
+assert.equal(dockerSettings.connectionMode, 'server');
+assert.equal(dockerSettings.backendUrl, savedConnection.backendUrl);
+assert.deepEqual(dockerSettings.sessionIds, savedConnection.sessionIds);
+const profileTest = {...dockerSettings, username: 'remote-user', vaultKey: 'remote-vault'};
+switchConnectionMode(profileTest, 'local');
+assert.equal(profileTest.backendUrl, defaults.backendUrl);
+assert.equal(profileTest.username, 'quiz');
+switchConnectionMode(profileTest, 'server');
+assert.equal(profileTest.backendUrl, savedConnection.backendUrl);
+assert.equal(profileTest.username, 'remote-user');
+assert.equal(profileTest.vaultKey, 'remote-vault');
+// Call assert.equal with dockerConnectionSettings(savedConnection).
+assert.equal(dockerConnectionSettings(savedConnection).backendUrl, savedConnection.backendUrl);
 assert.ok(!('pythonPath' in dockerSettings));
 // Initialize localSettings from {...defaults, sessionIds: {sidebar: 'local-session'}}.
 const localSettings = {...defaults, sessionIds: {sidebar: 'local-session'}};
 // Call assert.deepEqual with dockerConnectionSettings(localSettings, {MQ_DOCKER_DESKTOP: '1'}….
-assert.deepEqual(dockerConnectionSettings(localSettings, {MQ_DOCKER_DESKTOP: '1'}).sessionIds, localSettings.sessionIds,
+assert.deepEqual(dockerConnectionSettings(localSettings).sessionIds, localSettings.sessionIds,
   'Docker reconnects preserve sessions from the same backend');
 
 // Initialize buildSignature from 'initial'.
@@ -754,8 +756,8 @@ const requests: any[] = [];
 
 };
 
-// Initialize client from new QuizClient(() => ({backendUrl: 'https://127.0.0.1:8765', time….
-const client = new QuizClient(() => ({backendUrl: 'https://127.0.0.1:8765', vaultKey: 'local-key', timeoutSeconds: 10}) as never,
+// Initialize client from new QuizClient(() => ({username: 'quiz', backendUrl: 'https://127.0.0.1:8765', time….
+const client = new QuizClient(() => ({username: 'quiz', backendUrl: 'https://127.0.0.1:8765', vaultKey: 'local-key', timeoutSeconds: 10}) as never,
 
   () => 'client-credential', () => 'C:/My Obsidian Vault');
 
@@ -780,17 +782,55 @@ await client.tags();
 // Call assert.equal with requests.filter(r => r.url.endsWith('/vault/connect')).length.
 assert.equal(requests.filter(r => r.url.endsWith('/vault/connect')).length, 2);
 
-// Initialize remote from new QuizClient(() => ({timeoutSeconds: 10, connectionMode: 'serv….
-const remote = new QuizClient(() => ({timeoutSeconds: 10, connectionMode: 'server', vaultKey: 'private-id', backendUrl: 'https://quiz.example.test'}) as never, () => 'secret', () => 'C:/Vault');
+// Initialize remote from new QuizClient(() => ({username: 'quiz', timeoutSeconds: 10, connectionMode: 'serv….
+const remote = new QuizClient(() => ({username: 'quiz', timeoutSeconds: 10, connectionMode: 'server', vaultKey: 'private-id', backendUrl: 'https://quiz.example.test'}) as never, () => 'secret', () => '1957928a-38c7-4ed5-9217-cad9ff8be2d9');
 // Update requests.length.
 requests.length = 0;
 // Wait for remote.tags.
 await remote.tags();
 // Call assert.deepEqual with JSON.parse(requests[0].body).
-assert.deepEqual(JSON.parse(requests[0].body), {vault_key: 'private-id'});
+assert.deepEqual(JSON.parse(requests[0].body), {vault_key: 'private-id', client_key: '1957928a-38c7-4ed5-9217-cad9ff8be2d9'});
 // Call assert.equal with requests[1].headers.Authorization.
-assert.equal(requests[1].headers.Authorization, 'Bearer secret');
+assert.equal(requests[1].headers.Authorization, 'Basic ' + Buffer.from('quiz:secret').toString('base64'));
+assert.ok(requests.every(request => new URL(request.url).origin === 'https://quiz.example.test'));
 
+// Disconnect prevents every normal API route from reaching the transport.
+remote.setEnabled(false);
+const beforeDisconnect = requests.length;
+await assert.rejects(remote.tags(), /Disconnected/);
+await assert.rejects(remote.quiz('start', {}), /Disconnected/);
+assert.equal(requests.length, beforeDisconnect);
+remote.setEnabled(true);
+{
+  const plugin: any = new QuizPlugin();
+  const saved = new Map<string, string>();
+  const routes: string[] = [];
+  plugin.active = true;
+  plugin.settings = {...defaults, connectionMode: 'server', backendUrl: 'https://nas.test:8765', vaultKey: 'study'};
+  plugin.vaultPath = () => '/vault';
+  plugin.app = {secretStorage: {getSecret: (k: string) => saved.get(k),
+    setSecret: (k: string, value: string) => saved.set(k, value)}, workspace: {detachLeavesOfType() {}}};
+  (globalThis as any).__quizRequest = async (req: any) => {
+    assert.equal(new URL(req.url).origin, 'https://nas.test:8765');
+    const route = new URL(req.url).pathname.slice('/api/v1'.length);
+    routes.push(route);
+    const body = route === '/vault/connect' ? {vault_id: 'lease', vault_path: '/study'}
+      : {api_version: 1, ollama: true, sandbox: true, capabilities: ['shared-sessions-v2', 'session-models']};
+    return {status: 200, text: JSON.stringify(body)};
+  };
+  plugin.serverPassword = 'server-login';
+  await plugin.connectBackend();
+  assert.equal(plugin.connected, true);
+  plugin.disconnectBackend();
+  await assert.rejects(plugin.api.tags(), /Disconnected/);
+  await plugin.testConnection();
+  assert.equal(plugin.connected, false);
+  await plugin.connectBackend();
+  plugin.onunload();
+  await assert.rejects(plugin.api.tags(), /Disconnected/);
+  assert.deepEqual(routes, ['/vault/connect', '/health', '/health', '/vault/connect', '/health']);
+  assert.equal(saved.size, 1);
+}
 // A delayed handshake must never use the token or response from a newer server.
 const scopedRequests: any[] = [];
 // Reserve releaseOldHandshake for the result.
@@ -812,8 +852,8 @@ let address = 'https://old.example.test', scopedToken = 'old-test-token';
   // Return {status: 200, text: JSON.stringify(response)}.
   return {status: 200, text: JSON.stringify(response)};
 };
-// Initialize scopedClient from new QuizClient(() => ({backendUrl: address, connectionMode: 'ser….
-const scopedClient = new QuizClient(() => ({backendUrl: address, connectionMode: 'server', vaultKey: 'test-vault', timeoutSeconds: 10}) as never,
+// Initialize scopedClient from new QuizClient(() => ({username: 'quiz', backendUrl: address, connectionMode: 'ser….
+const scopedClient = new QuizClient(() => ({username: 'quiz', backendUrl: address, connectionMode: 'server', vaultKey: 'test-vault', timeoutSeconds: 10}) as never,
   () => scopedToken, () => 'C:/Synthetic Vault');
 // Initialize obsoleteRequest from assert.rejects(scopedClient.tags(), /Connection settings changed/).
 const obsoleteRequest = assert.rejects(scopedClient.tags(), /Connection settings changed/);
@@ -833,7 +873,7 @@ assert.equal(scopedRequests.filter(request => request.url.startsWith('https://ol
 // Call assert.equal with scopedRequests.find(request => request.url === 'https://new.exam….
 assert.equal(scopedRequests.find(request => request.url === 'https://new.example.test/api/v1/tags').headers['X-Quiz-Vault'], 'new-vault');
 // Call assert.ok with scopedRequests.every(…).
-assert.ok(scopedRequests.every(request => request.headers.Authorization === (request.url.includes('//old.') ? 'Bearer old-test-token' : 'Bearer new-test-token')));
+assert.ok(scopedRequests.every(request => request.headers.Authorization === ('Basic ' + Buffer.from('quiz:' + (request.url.includes('//old.') ? 'old-test-token' : 'new-test-token')).toString('base64'))));
 
 // Python development reloads discard only the in-memory vault registry. The
 // exact pre-dispatch expiration response can reconnect and replay once safely.
@@ -864,9 +904,9 @@ let conflict = '';
   // Return the configured fields.
   return {status: 200, text: JSON.stringify(options.url.endsWith('/tags') ? {tags: ['Python']} : sessionState)};
 };
-// Initialize reconnecting from new QuizClient(() => ({connectionMode: 'local', backendUrl: 'htt….
-const reconnecting = new QuizClient(() => ({connectionMode: 'local', backendUrl: 'https://127.0.0.1:8765', vaultKey: 'local-key', timeoutSeconds: 10}) as never,
-  () => 'client-credential', () => 'C:/Vault');
+// Initialize reconnecting from new QuizClient(() => ({username: 'quiz', connectionMode: 'local', backendUrl: 'htt….
+const reconnecting = new QuizClient(() => ({username: 'quiz', connectionMode: 'local', backendUrl: 'https://127.0.0.1:8765', vaultKey: 'local-key', timeoutSeconds: 10}) as never,
+  () => 'client-credential', () => '1957928a-38c7-4ed5-9217-cad9ff8be2d9');
 // Wait for reconnecting.tags.
 await reconnecting.tags();
 // Update recoveryRequests.length.
@@ -917,14 +957,14 @@ assert.equal(recoveryRequests.filter(r => r.url.endsWith('/vault/connect')).leng
 // Call console.log with 'Expired-vault reconnect, concurrent request isolation, unchange….
 console.log('Expired-vault reconnect, concurrent request isolation, unchanged payload, and bounded retry checks passed.');
 
-// Initialize insecure from new QuizClient(() => ({timeoutSeconds: 10, connectionMode: 'serv….
-const insecure = new QuizClient(() => ({timeoutSeconds: 10, connectionMode: 'server', backendUrl: 'http://remote.example.test'}) as never, () => 'secret');
+// Initialize insecure from new QuizClient(() => ({username: 'quiz', timeoutSeconds: 10, connectionMode: 'serv….
+const insecure = new QuizClient(() => ({username: 'quiz', timeoutSeconds: 10, connectionMode: 'server', backendUrl: 'http://remote.example.test'}) as never, () => 'secret');
 // Wait for assert.rejects with () => insecure.tags().
 await assert.rejects(() => insecure.tags(), /HTTPS/);
-// Initialize unauthenticated from new QuizClient(() => ({timeoutSeconds: 10, connectionMode: 'serv….
-const unauthenticated = new QuizClient(() => ({timeoutSeconds: 10, connectionMode: 'server', backendUrl: 'https://quiz.example.test'}) as never);
+// Initialize unauthenticated from new QuizClient(() => ({username: 'quiz', timeoutSeconds: 10, connectionMode: 'serv….
+const unauthenticated = new QuizClient(() => ({username: 'quiz', timeoutSeconds: 10, connectionMode: 'server', backendUrl: 'https://quiz.example.test'}) as never);
 // Wait for assert.rejects with () => unauthenticated.tags().
-await assert.rejects(() => unauthenticated.tags(), /Pair/);
+await assert.rejects(() => unauthenticated.tags(), /username and password/);
 // Initialize {backendIsOlder} from await import('../src/backend/version').
 
 console.log('Vault connection and request isolation checks passed.');

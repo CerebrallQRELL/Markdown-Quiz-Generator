@@ -43,10 +43,12 @@ Model requests log their stage and duration. Rejected proposals supply validatio
 
 ## Deployment and packaging
 
-Both connection locations use one HTTPS client and the same `/api/v1` routes. The API accepts Markdown uploads scoped by the plugin's stable vault key. Its per-vault lock protects study writes. The readiness probe and one-time pairing exchange are public. Other routes require a client credential. Pairing state and hashed credentials live in SQLite on the private security volume. Existing study collections retain their JSON format.
+The plugin uses HTTP Basic authentication over verified HTTPS. For a private deployment it retrieves the public CA from `/api/v1/auth/authority` and verifies its HMAC-SHA256 with the generated 256-bit password before making authenticated requests. Readiness and the public CA are available before login. The server stores the account on its private security volume.
+
+Each Obsidian vault has a device-local installation ID. On connection the backend resolves that ID to its study directory and returns an opaque, process-local lease. Another installation can take over with its own lease. A stale request reconnects before dispatch, and each operation holds a reference to its own vault for its entire lifetime. Passive health checks leave the active lease alone.
 
 The desktop supervisor communicates over a per-user named pipe or Unix socket. Local clients hold a connection for their lifetime. The supervisor serializes Docker commands, records the exact container ID and startup timestamp it owns, and checks both before shutdown. Remote sessions have no lifecycle control. Only the isolated execution runner mounts the Docker socket.
 
-The demo supplies its desktop with a public CA and a single-use code on a dedicated volume. Both demo and production start the same TLS bootstrap and API. The CLI runs inside the image and calls the same Python domain services. Use separate CLI study storage when the API is running.
+The demo supplies its desktop with its server login on a dedicated volume. Both demo and production start the same TLS bootstrap and API. The CLI runs inside the image and calls the same Python domain services. Use separate CLI study storage when the API is running.
 
 See the [Obsidian installation and migration guide](OBSIDIAN_SETUP.md) and [server deployment guide](../deployment/DEPLOYMENT.md).

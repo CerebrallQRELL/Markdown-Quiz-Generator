@@ -8,9 +8,9 @@ import {once} from 'node:events';
 import {setDefaultResultOrder} from 'node:dns';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {X509Certificate} from 'node:crypto';
+import {createHmac} from 'node:crypto';
 
-test('HTTPS transport checks trust, hostname and SHA-256 pin before sending data', async t => {
+test('A generated password authenticates private TLS before the plugin sends login or notes', async t => {
   try { execFileSync('openssl', ['version'], {stdio: 'ignore'}); }
   catch { t.skip('OpenSSL is required for a temporary TLS certificate'); return; }
   const dir = await mkdtemp(join(tmpdir(), 'mq-cert-'));
@@ -19,22 +19,37 @@ test('HTTPS transport checks trust, hostname and SHA-256 pin before sending data
     '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost', '-out', 'cert.pem', '-keyout', 'key.pem'],
     {cwd: dir, stdio: 'ignore'});
   const ca = await readFile(join(dir, 'cert.pem'), 'utf8');
-  const pin = new X509Certificate(ca).fingerprint256;
+  const password = 'random-test-server-password';
   let received = 0;
-  const server = createServer({cert: ca, key: await readFile(join(dir, 'key.pem'))}, (_, res) => {
-    received++;
-    res.end('{}');
+  let lookups = 0;
+  const server = createServer({cert: ca, key: await readFile(join(dir, 'key.pem'))}, (req, res) => {
+    if (req.url === '/api/v1/auth/authority') {
+      assert.equal(req.method, 'GET');
+      assert.equal(req.headers.authorization, undefined);
+      assert.equal(req.headers['x-quiz-vault'], undefined);
+      lookups++;
+      res.end(JSON.stringify({ca, signature: createHmac('sha256', password).update(ca).digest('hex')}));
+    } else {
+      received++;
+      assert.equal(req.headers.authorization, 'Basic test');
+      res.end('{}');
+    }
   });
   setDefaultResultOrder('ipv4first');
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => new Promise(resolve => server.close(resolve)));
   const result = await build({entryPoints: ['src/backend/transport.ts'], bundle: true, platform: 'node', format: 'esm', write: false});
-  const {sendJson} = await import('data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].contents).toString('base64'));
-  const options = {url: 'https://localhost:' + server.address().port, ca, pin, timeout: 1000, method: 'GET', headers: {}};
-  assert.equal((await sendJson(options)).status, 200);
-  await assert.rejects(sendJson({...options, ca: ''}), /cert/i);
-  await assert.rejects(sendJson({...options, pin: '00'.repeat(32)}), /fingerprint/);
-  await assert.rejects(sendJson({...options, url: options.url.replace('localhost', '127.0.0.1')}), /altname|IP address|hostname/i);
-  assert.equal(received, 1);
+  const {ServerTransport} = await import('data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].contents).toString('base64'));
+  const base = 'https://localhost:' + server.address().port;
+  const options = {base, url: base + '/api/v1/sync/file', password, timeout: 1000, method: 'POST',
+    headers: {Authorization: 'Basic test', 'X-Quiz-Vault': 'private'}, body: '{"content":"private note"}'};
+  const transport = new ServerTransport();
+  assert.equal((await transport.send(options)).status, 200);
+  assert.equal((await transport.send(options)).status, 200);
+  assert.equal(lookups, 1);
+  await assert.rejects(new ServerTransport().send({...options, password: 'incorrect'}), /verify this server/);
+  const wrongHost = base.replace('localhost', '127.0.0.1');
+  await assert.rejects(new ServerTransport().send({...options, base: wrongHost, url: wrongHost + '/api/v1/tags'}), /altname|IP address|hostname/i);
+  assert.equal(received, 2);
 });

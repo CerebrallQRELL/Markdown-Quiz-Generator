@@ -11,16 +11,17 @@ For **Local Docker Desktop**, start Docker Desktop with Linux containers. Copy `
 ```sh
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 docker compose logs --tail 30 backend
-docker compose cp backend:/certs/ca.crt ./quiz-ca.crt
 ```
 
-Select **Local Docker Desktop** in plugin settings. Paste the public CA certificate and the one-time code shown in the logs. Click **Pair**, then **Test**. Start a quiz to sync the vault. Initial model downloads can take several minutes.
+Select **Local Docker** in plugin settings and click **Connect**, then **Test Connection**. Start a quiz to sync the vault. Initial model downloads can take several minutes.
 
-For **Remote Docker Server**, download [the raw Compose YAML](https://raw.githubusercontent.com/CerebrallQRELL/Markdown-Quiz-Generator/main/docker-compose.yml) directly from GitHub, or use the server ZIP from [GitHub Releases](https://github.com/CerebrallQRELL/Markdown-Quiz-Generator/releases). The Compose file pulls the API and runner from GHCR. The [deployment guide](deployment/DEPLOYMENT.md) covers Linux and TrueNAS installation, pairing, TLS and backups.
+For **Remote Docker Server**, download [the raw Compose YAML](https://raw.githubusercontent.com/CerebrallQRELL/Markdown-Quiz-Generator/main/docker-compose.yml) directly from GitHub, or use the server ZIP from [GitHub Releases](https://github.com/CerebrallQRELL/Markdown-Quiz-Generator/releases). The Compose file pulls the API and runner from GHCR. The [deployment guide](deployment/DEPLOYMENT.md) covers Linux and TrueNAS installation, server login and backups.
 
 ## Try the sample vault
 
-With Docker Desktop running, open **Start-Demo.cmd** on Windows. On macOS or Linux run `docker compose -f docker-compose.demo.yml up -d --build`. Open [the sample desktop](http://localhost:3180). The demo pairs its bundled plugin with the same HTTPS API. **Stop-Demo.cmd** stops the demo and preserves progress. See the [demo guide](docs/DEMO.md) for terminal quizzes and development options.
+To run Obsidian itself on a server and open it in a browser, install the [desktop Compose YAML](docker-compose.truenas-gui.yml). The [server instructions](deployment/DEPLOYMENT.md#run-obsidian-in-a-browser-on-the-server) cover the hostname, password and first model download.
+
+With Docker Desktop running, open **Start-Demo.cmd** on Windows. On macOS or Linux run `docker compose -f docker-compose.demo.yml up -d --build`. Open [the sample desktop](http://localhost:3180). The bundled plugin signs in automatically. A laptop can use the same backend login and keep its own notes and progress. **Stop-Demo.cmd** stops the demo and preserves progress. See the [demo guide](docs/DEMO.md) for terminal quizzes and development options.
 
 Multiple-choice generation defaults to Qwen2.5 3B. Additional models can be installed in the plugin's generation settings. For coding practice, the selected model can vary a Python example and rank educational blanks. Each option can be enabled independently. Docker verifies the complete program and grades completed answers. Cached programs receive a fresh blank selection on each presentation. See [coding practice settings](docs/OBSIDIAN_SETUP.md#coding-practice) and the [generation pipeline](docs/ARCHITECTURE.md#coding-exercise-generation).
 

@@ -8,4 +8,4 @@ command -v docker >/dev/null || { echo 'Install Docker with its Compose plugin f
 docker compose pull
 docker compose up -d --no-build
 # Print the HTTPS address for the plugin.
-echo 'Read the HTTPS address, certificate fingerprint and pairing code with docker compose logs backend.'
+echo 'Read the HTTPS URL with docker compose logs backend. For the plugin login run docker compose exec backend python -m quiz_backend.credentials --show-login.'

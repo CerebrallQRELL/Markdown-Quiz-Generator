@@ -1,6 +1,7 @@
 """Smoke-test the running Compose HTTPS backend without exposing its token."""
 # Load argparse.
 import argparse
+import base64
 # Load json.
 import json
 # Use Path from pathlib.
@@ -35,11 +36,10 @@ def main():
         # Call subprocess.run with ['docker', 'compose', 'cp', 'backend:/certs/ca.crt', str(ca)].
         subprocess.run(['docker', 'compose', 'cp', 'backend:/certs/ca.crt', str(ca)],
                        cwd=ROOT, check=True, capture_output=True, timeout=30)  # Supply cwd, check, capture_output, timeout.
-        # Use subprocess.check_output(['docker', 'compose', 'exec', '-T', 'backend', 'cat', '/certs/token'], cwd=ROOT, text=True, timeout=30).strip(…) to obtain token.
         output = subprocess.check_output(['docker', 'compose', 'exec', '-T', 'backend', 'python',
-                                          '/app/bootstrap_server.py', '--pair'], cwd=ROOT, text=True, timeout=30)
-        code = output.strip().splitlines()[-1].split()[-1]
-        token = ''
+                                          '-m', 'quiz_backend.credentials', '--show-login'], cwd=ROOT, text=True, timeout=30)
+        login = json.loads(output)
+        token = base64.b64encode((login['username'] + ':' + login['password']).encode()).decode()
         opener = build_opener(ProxyHandler({}), HTTPSHandler(context=ssl.create_default_context(cafile=str(ca))))
         # Set identity to ''.
         identity = ''
@@ -49,7 +49,7 @@ def main():
             # Use Request(…) to obtain request.
             request = Request('https://127.0.0.1:8765/api/v1' + path,
                 data=None if body is None else json.dumps(body).encode(),  # Supply data.
-                headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + (token if auth is None else auth),  # Supply headers, Content-Type, Authorization.
+                headers={'Content-Type': 'application/json', 'Authorization': 'Basic ' + (token if auth is None else auth),  # Supply headers, Content-Type, Authorization.
                          'X-Quiz-Vault': identity})  # Supply X-Quiz-Vault.
             # Keep opener.open(request, timeout=180) active for this block.
             with opener.open(request, timeout=180) as response:
@@ -57,7 +57,6 @@ def main():
                 return json.load(response)
 
         # Use call('/health') to obtain health.
-        token = call('/auth/pair', {'code': code})['credential']
         health = call('/health')
         # Require the expression.
         assert health['sandbox'] and health['ollama'], health
@@ -70,8 +69,8 @@ def main():
         except HTTPError as error:  # Handle HTTPError from the preceding operation.
             # Require error code equals 401.
             assert error.code == 401
-        # Set identity from call('/vault/connect', {'vault_key': 'm4-compose-smoke'})['vault_id'].
-        identity = call('/vault/connect', {'vault_key': 'm4-compose-smoke'})['vault_id']
+        # Set identity from call('/vault/connect', {'vault_key': 'm4-compose-smoke', 'client_key': '59272d25-92e9-4423-a218-61b14867b1c6'})['vault_id'].
+        identity = call('/vault/connect', {'vault_key': 'm4-compose-smoke', 'client_key': '59272d25-92e9-4423-a218-61b14867b1c6'})['vault_id']
         # Set content to the supplied text.
         content = '#quiz\nVariable:: A name referring to a value.\nLoop:: Repeated execution of a block.\nFunction:: A reusable block of code.\nList:: An ordered mutable collection.\n```python\nprint(1 + 2)\n```'
         # Call call with '/sync/file'.
@@ -93,7 +92,6 @@ def main():
             # Require len result equals 4.
             assert len(generated['question']['answers']) == 4
         # Show the values of args in the terminal.
-        call('/auth/revoke', {})
         print('PASS: Compose HTTPS certificate verification, 401 rejection, uploaded notes, MC, real coding sandbox' +
               (', live Ollama distractors.' if args.ai else '.'))  # Complete the inputs for print.
 

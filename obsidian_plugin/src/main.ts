@@ -107,22 +107,18 @@ export default class QuizPlugin extends Plugin {
   settings: Settings = {...defaults};
   // Track selected tags.
   selectedTags: string[] = [];
-  // Track api token.
   private lifecycle?: LocalDocker;
+  private clientKey = '';
+  private localPassword = '';
+
   private get credentialId() {
-    const identity = [this.settings.backendUrl.replace(/\/$/, ''), this.settings.vaultKey,
-      this.settings.certificateAuthority.trim(), this.settings.certificatePin.replace(/:/g, '').trim().toLowerCase()];
-    // The hexadecimal digest fits Obsidian's 64-character Secret Storage ID limit.
-    return createHash('sha256').update(JSON.stringify(['markdown-quiz', ...identity])).digest('hex');
+    const identity = [this.settings.backendUrl.replace(/\/$/, ''), this.settings.username, this.settings.vaultKey];
+    return createHash('sha256').update(JSON.stringify(['quiz-server-login', ...identity])).digest('hex');
   }
-  get apiToken() { return this.app.secretStorage.getSecret(this.credentialId) || ''; }
-  async credential(action: 'pair' | 'renew' | 'revoke', code?: string) {
-    const id = this.credentialId;
-    const result = await this.api.call<{credential?: string}>('/auth/' + action, code ? {code} : {});
-    if (action !== 'revoke' && !result.credential) throw new Error('Missing client credential.');
-    this.app.secretStorage.setSecret(id, result.credential || '');
-    this.api.resetConnection();
+  get serverPassword() {
+    return this.settings.connectionMode === 'local' ? this.localPassword : this.app.secretStorage.getSecret(this.credentialId) || '';
   }
+  set serverPassword(value: string) { this.app.secretStorage.setSecret(this.credentialId, value); }
   // Track generation api key.
   generationApiKey = '';
   // Track docker desktop.
@@ -136,7 +132,7 @@ export default class QuizPlugin extends Plugin {
     this.settings.initialized = false;
   }
   // Track api.
-  api = new QuizClient(() => this.settings, () => this.apiToken, () => this.vaultPath(), () => this.prepareLocalClient());
+  api = new QuizClient(() => this.settings, () => this.serverPassword, () => this.clientKey, () => this.prepareLocalClient());
   // Track current note.
   currentNote: string | undefined;
   // Track active.
@@ -179,14 +175,10 @@ export default class QuizPlugin extends Plugin {
     if (saved?.ollamaModel && !saved.quizModels) this.settings.quizModels = {};
     // Take this branch when !this.settings.vaultKey.
     if (!this.settings.vaultKey) this.settings.vaultKey = crypto.randomUUID();
-    // Update this.settings.quizModels.
-    if (this.dockerDesktop) {
-      try {
-        const {ca, code} = JSON.parse(await readFile('/run/quiz-desktop/pairing.json', 'utf8'));
-        this.settings.certificateAuthority = ca;
-        if (!this.apiToken) await this.credential('pair', code);
-      } catch (error) { new Notice('Demo pairing: ' + errorMessage(error)); }
-    }
+    const storageKey = 'markdown-quiz-installation';
+    this.clientKey = this.app.loadLocalStorage(storageKey) || crypto.randomUUID();
+    this.app.saveLocalStorage(storageKey, this.clientKey);
+    this.api.setEnabled(false);
     this.settings.quizModels = {...this.settings.quizModels};
     // Update this.settings.collapsed.
     this.settings.collapsed = {...this.settings.collapsed};
@@ -226,7 +218,9 @@ export default class QuizPlugin extends Plugin {
       void this.fullSync().then(() => new Notice('Quiz data synced.')).catch(error => new Notice(errorMessage(error)));
     }});
     // Call this.addSettingTab with new QuizSettingsTab(this.app, this).
-    this.addSettingTab(new QuizSettingsTab(this.app, this));
+    const settingsTab = new QuizSettingsTab(this.app, this);
+    this.addSettingTab(settingsTab);
+    this.register(() => settingsTab.hide());
     // Call registerReadingWidgets with this.
     registerReadingWidgets(this);
     // Call this.registerEditorExtension with livePreviewExtension(this).
@@ -290,7 +284,7 @@ export default class QuizPlugin extends Plugin {
     });
     // Call this.watchDevelopmentBuild.
     this.watchDevelopmentBuild();
-    this.attachLocal();
+    if (this.settings.autoConnect) void this.connectBackend().catch(() => {});
   }
 
   // Watch development build.
@@ -364,7 +358,62 @@ export default class QuizPlugin extends Plugin {
   // Connection changed.
   private connectionEpoch = 0;
 
-  connectionChanged() {
+  connectionStatus = 'Disconnected';
+  connected = false;
+  private connectingBackend?: Promise<void>;
+
+  async connectBackend(startLocal = false) {
+    if (this.connectingBackend) return this.connectingBackend;
+    const epoch = this.connectionEpoch;
+    this.connectionStatus = 'Connecting…';
+    this.api.setEnabled(true);
+    const check = () => {
+      if (!this.active || epoch !== this.connectionEpoch) throw new Error('Connection changed.');
+    };
+    const connect = async () => {
+      if (this.settings.connectionMode === 'local') {
+        this.attachLocal();
+        if (startLocal || this.settings.autoStart) await this.launchBackend();
+        await this.prepareLocalClient();
+      }
+      check();
+      const health = await this.api.health();
+      check();
+      this.connected = true;
+      this.connectionStatus = this.healthMessage(health);
+    };
+    this.connectingBackend = connect().catch(error => {
+      if (epoch === this.connectionEpoch) {
+        this.connected = false;
+        this.api.setEnabled(false);
+        this.connectionStatus = errorMessage(error);
+      }
+      throw error;
+    }).finally(() => { if (epoch === this.connectionEpoch) this.connectingBackend = undefined; });
+    return this.connectingBackend;
+  }
+
+  private healthMessage(h: {api_version: number, ollama: boolean, sandbox: boolean}) {
+    return `API v${h.api_version} connected · Ollama ${h.ollama ? 'ready' : 'unavailable'} · Sandbox ${h.sandbox ? 'ready' : 'unavailable'}`;
+  }
+
+  async testConnection() {
+    const epoch = this.connectionEpoch;
+    try {
+      const health = await this.api.testConnection();
+      if (epoch === this.connectionEpoch) this.connectionStatus = health
+        ? (this.connected ? this.healthMessage(health) : 'Disconnected · Saved credential verified.')
+        : 'Server reachable. Select Connect to authenticate.';
+    } catch (error) {
+      if (epoch === this.connectionEpoch) this.connectionStatus = errorMessage(error);
+    }
+  }
+
+  disconnectBackend(clearSessions = false) {
+    this.connectionStatus = 'Disconnected';
+    this.connected = false;
+    this.localPassword = '';
+    this.connectingBackend = undefined;
     this.connectionEpoch++;
     for (const timer of this.timers.values()) window.clearTimeout(timer);
     this.timers.clear();
@@ -372,53 +421,41 @@ export default class QuizPlugin extends Plugin {
     // Call this.api.resetConnection.
     this.lifecycle?.close();
     this.lifecycle = undefined;
-    this.attachLocal();
-    this.api.resetConnection(); this.settings.initialized = false;
-    // Update this.settings.sessionIds.
-    this.settings.sessionIds = {};
+    this.api.setEnabled(false);
+    this.settings.initialized = false;
+    if (clearSessions) this.settings.sessionIds = {};
     // Process each entry from this.sessions.values().
     for (const controller of this.sessions.values()) { controller.state = null; controller.error = ''; }
   }
 
-  // Track starting.
-  private starting: Promise<void> | null = null;
-  // Start backend.
-  async startBackend(): Promise<void> {
-    // Take this branch when this.starting.
-    if (this.starting) return this.starting;
-    // Update this.starting.
-    this.starting = this.launchBackend().finally(() => { this.starting = null; });
-    // Return this.starting.
-    return this.starting;
+  startBackend() {
+    return this.connectBackend(true);
   }
 
-  // Launch backend.
   private attachLocal() {
-    if (this.settings.connectionMode !== 'local' || this.dockerDesktop) return;
+    if (this.lifecycle || this.settings.connectionMode !== 'local' || this.dockerDesktop) return;
     const folder = join(this.vaultPath(), this.manifest.dir ?? this.app.vault.configDir + '/plugins/' + this.manifest.id);
     this.lifecycle = new LocalDocker(join(folder, 'supervisor.cjs'));
     const local = this.lifecycle;
     void local.command('attach', this.settings.stopOnExit)
-      .then(async () => { if (local === this.lifecycle && this.settings.autoStart) await this.startBackend(); })
       .catch(error => { if (local === this.lifecycle) new Notice(errorMessage(error)); });
   }
 
   private provisioning?: Promise<void>;
 
   private async prepareLocalClient() {
-    if (this.dockerDesktop || this.settings.connectionMode !== 'local' || this.apiToken) return;
+    if (this.settings.connectionMode !== 'local' || this.localPassword) return;
     if (!this.provisioning) {
-      const {localClient} = require('../supervisor.cjs') as {localClient(): Promise<{ca: string, credential: string}>};
       const epoch = this.connectionEpoch;
-      this.provisioning = localClient().then(async ({ca, credential}) => {
+      const readLogin = async (): Promise<{username: string, password: string}> => {
+        if (this.dockerDesktop) return JSON.parse(await readFile('/run/quiz-desktop/login.json', 'utf8'));
+        return require('../supervisor.cjs').localClient();
+      };
+      this.provisioning = readLogin().then(({username, password}) => {
         if (epoch !== this.connectionEpoch || !this.active) throw new Error('Connection changed during local setup.');
-        if (!ca?.includes('-----BEGIN CERTIFICATE-----') || !credential || credential.length < 32)
-          throw new Error('Rebuild the local backend with docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build.');
-        this.settings.certificateAuthority = ca.trim();
-        this.settings.certificatePin = '';
-        this.app.secretStorage.setSecret(this.credentialId, credential);
-        this.api.resetConnection();
-        await this.saveSettings();
+        if (!username || !password) throw new Error('Update the backend and plugin together.');
+        this.settings.username = username;
+        this.localPassword = password;
       }).finally(() => { this.provisioning = undefined; });
     }
     await this.provisioning;
@@ -439,7 +476,7 @@ export default class QuizPlugin extends Plugin {
     for (let attempt = 0; attempt < 20; attempt++) {
       if (!this.active || this.lifecycle !== local) return;
       try {
-        if (local) await this.prepareLocalClient();
+        await this.prepareLocalClient();
         await this.api.call('/ready');
         return;
       }
@@ -454,14 +491,13 @@ export default class QuizPlugin extends Plugin {
       // An administrator may already be serving this address from a different Compose project.
       try { await local.command('start', this.settings.stopOnExit); }
       catch (error) {
-        if (!errorMessage(error).includes('Provision one markdown-quiz backend')) throw error;
+        if (this.lifecycle !== local || !this.active || !errorMessage(error).includes('Provision one markdown-quiz backend')) throw error;
         try { await this.api.call('/ready'); } catch { throw error; }
       }
       await this.waitReady(local);
     } else await this.waitReady();
     if (!this.active || this.lifecycle !== local) return;
     if (local) await this.prepareLocalClient();
-    if (this.apiToken) await this.api.health();
   }
 
   async openSource(path: string, line: number) {
@@ -646,8 +682,8 @@ export default class QuizPlugin extends Plugin {
 
   // Queue sync.
   private queueSync(path: string, oldPath?: string) {
-    // Take this branch when !this.active || !this.ready || !this.settings.autoSync.
-    if (!this.active || !this.ready || !this.settings.autoSync) return;
+    // Take this branch when !this.active || !this.ready || !this.connected || !this.settings.autoSync.
+    if (!this.active || !this.ready || !this.connected || !this.settings.autoSync) return;
     // Take this branch when oldPath && !this.syncablePath(oldPath).
     if (oldPath && !this.syncablePath(oldPath)) oldPath = undefined;
     // Take this branch when !this.syncablePath(path).
@@ -796,6 +832,7 @@ export default class QuizPlugin extends Plugin {
     if (this.dockerDesktop) document.body.classList.remove('mq-docker-desktop');
     // Update this.active.
     this.active = false;
+    this.disconnectBackend();
     // Call this.developmentReloader?.stop.
     this.developmentReloader?.stop();
     // Take this branch when this.developmentInterval !== undefined.
@@ -804,7 +841,6 @@ export default class QuizPlugin extends Plugin {
     for (const controller of this.sessions.values()) controller.dispose();
     // Call this.sessions.clear.
     this.sessions.clear();
-    this.lifecycle?.close();
     // Update this.generationApiKey.
     this.generationApiKey = '';
     // Process each entry from this.timers.values().

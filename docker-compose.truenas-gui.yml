@@ -1,4 +1,5 @@
 # Paste into TrueNAS Apps > Discover Apps > Install via YAML.
+# Set backend.environment.QUIZ_HOSTNAME to the LAN hostname or IP used by the laptop.
 # In obsidian.environment, set PASSWORD to a strong password and
 # SELKIES_ALLOWED_ORIGINS to your browser address (for example https://192.168.1.50:3180).
 # Then visit that address and sign in as obsidian. The desktop uses a self-signed
@@ -9,6 +10,8 @@ name: markdown-quiz-gui-testing
 x-demo-image: &demo-image
   image: ${QUIZ_IMAGE_PREFIX:-ghcr.io/cerebrallqrell/markdown-quiz-generator}-demo:${QUIZ_IMAGE_TAG:-testing}
   pull_policy: always
+
+x-desktop-password: &desktop-password '${OBSIDIAN_PASSWORD:?set the shared login password}'
 
 services:
   init:
@@ -24,8 +27,11 @@ services:
     restart: unless-stopped
     entrypoint: [python, /app/run_demo_backend.py]
     environment:
-      QUIZ_HOSTNAME: localhost
-      MQ_DEMO_PAIRING: "1"
+      QUIZ_HOSTNAME: ${QUIZ_HOSTNAME:-${OBSIDIAN_HOST:-localhost}}
+      QUIZ_PUBLIC_PORT: ${QUIZ_HOST_PORT:-8765}
+      QUIZ_LOGIN_USERNAME: obsidian
+      QUIZ_LOGIN_PASSWORD: *desktop-password
+      MQ_DESKTOP_LOGIN: "1"
       OLLAMA_URL: http://ollama:11434
       OLLAMA_MODEL: ${MULTIPLE_CHOICE_MODEL:-qwen2.5:3b}
       VAULT_PATH: /config/vault
@@ -34,16 +40,17 @@ services:
       QUIZ_RUNNER_SOCKET: /run/quiz-runner/runner.sock
       QUIZ_RUNNER_TOKEN_FILE: /run/quiz-runner/token
     volumes:
-      - desktop-pairing:/run/quiz-desktop
+      - desktop-login:/run/quiz-desktop
       - security:/certs
       - desktop:/config:ro
       - study:/data
       # The API and desktop use loopback for quiz traffic. Docker execution
       # uses an authenticated socket in a separate, read-only mounted channel.
       - runner-channel:/run/quiz-runner:ro
-    # The browser desktop uses this namespace. The quiz API itself binds only
-    # to loopback inside it, and is never published to the host or LAN.
     ports:
+      - target: 8765
+        published: "${QUIZ_HOST_PORT:-8765}"
+        host_ip: ${QUIZ_BIND_ADDRESS:-0.0.0.0}
       - target: 3001
         published: "${OBSIDIAN_PORT:-3180}"
         host_ip: ${OBSIDIAN_BIND_ADDRESS:-0.0.0.0}
@@ -79,11 +86,11 @@ services:
       SELKIES_AUDIO_ENABLED: "false|locked"
       SELKIES_MICROPHONE_ENABLED: "false|locked"
       CUSTOM_USER: obsidian
-      PASSWORD: '${OBSIDIAN_PASSWORD:?replace this expression with a strong password}'
+      PASSWORD: *desktop-password
       SELKIES_ALLOWED_ORIGINS: 'https://${OBSIDIAN_HOST:?replace this expression with the NAS LAN IP or hostname}:${OBSIDIAN_PORT:-3180}'
     volumes:
       - desktop:/config
-      - desktop-pairing:/run/quiz-desktop:ro
+      - desktop-login:/run/quiz-desktop:ro
     shm_size: 1gb
     depends_on:
       backend:
@@ -145,10 +152,10 @@ services:
         condition: service_healthy
 
 volumes:
-  desktop:
   study:
   security:
-  desktop-pairing:
   runner-channel:
   runner-state:
   models:
+  desktop:
+  desktop-login:

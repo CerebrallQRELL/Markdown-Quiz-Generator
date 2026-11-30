@@ -24,6 +24,7 @@ class DemoTests(unittest.TestCase):
     def fixture(self, root):
         # Prepare files for this operation.
         files = {
+            'obsidian_plugin/supervisor.cjs': '',
             'obsidian_plugin/main.js': '// plugin',  # Supply obsidian_plugin/main.js.
             'obsidian_plugin/manifest.json': json.dumps({'id': 'markdown-quiz-generator', 'version': '1.3.9'}),  # Supply obsidian_plugin/manifest.json, id, version.
             'obsidian_plugin/styles.css': '',  # Supply obsidian_plugin/styles.css.

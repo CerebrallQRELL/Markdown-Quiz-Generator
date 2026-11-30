@@ -135,7 +135,8 @@ class DeploymentTests(unittest.TestCase):
         # Use ThreadingHTTPServer(('127.0.0.1', 0), make_handler(self.api, 'secret')) to obtain server.
         from quiz_backend.credentials import Credentials
         credentials = Credentials(self.root)
-        token = credentials.pair(credentials.issue_code())
+        import base64
+        token = base64.b64encode(f'{credentials.username}:{credentials.password}'.encode()).decode()
         server = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(self.api, credentials))
         # Use threading.Thread(target=server.serve_forever, daemon=True) to obtain thread.
         thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
@@ -146,7 +147,7 @@ class DeploymentTests(unittest.TestCase):
         # Read each (route, token, expected) from the list of values.
         for route, token, expected in [('/vault/connect', '', 401), ('/admin/restart', token, 403), ('/sync', token, 403)]:
             # Use Request(…) to obtain req.
-            req = Request(base + route, data=b'{}', headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token})
+            req = Request(base + route, data=b'{}', headers={'Content-Type': 'application/json', 'Authorization': 'Basic ' + token})
             # Keep self.assertRaises(HTTPError) active for this block.
             with self.assertRaises(HTTPError) as error: urlopen(req)
             # Verify error.exception.code matches expected.

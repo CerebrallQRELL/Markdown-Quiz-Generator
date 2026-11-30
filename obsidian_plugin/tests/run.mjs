@@ -53,7 +53,7 @@ try {
     // Supply alias for the enclosing object.
     plugins: [{name: 'mock-https', setup(build) {
       build.onResolve({filter: /^\.\/transport$/}, () => ({path: 'transport', namespace: 'mock'}));
-      build.onLoad({filter: /.*/, namespace: 'mock'}, () => ({contents: 'export const sendJson = options => globalThis.__quizRequest(options)'}));
+      build.onLoad({filter: /.*/, namespace: 'mock'}, () => ({contents: 'export class ServerTransport { send(options) { return globalThis.__quizRequest(options); } }'}));
     }}], alias: {obsidian: path.resolve('tests/obsidian-stub.ts')}});
   // Wait for import with pathToFileURL(outfile).href.
   await import(pathToFileURL(outfile).href);

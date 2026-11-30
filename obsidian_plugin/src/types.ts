@@ -48,10 +48,11 @@ export interface Settings {
   // Track backend url.
   backendUrl: string;
   // Track python path.
+  autoConnect: boolean;
+  connectionProfiles?: Partial<Record<'local' | 'server', Pick<Settings, 'backendUrl' | 'username' | 'vaultKey'>>>;
   autoStart: boolean;
   stopOnExit: boolean;
-  certificateAuthority: string;
-  certificatePin: string;
+  username: string;
   // Track python imports.
   pythonImports: string;
   // Track ollama model.
