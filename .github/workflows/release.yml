@@ -51,15 +51,17 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v4
-      - name: Build and publish the backend and runner
+      - name: Build and publish container images
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           prefix="ghcr.io/${GITHUB_REPOSITORY,,}"
           tags=("sha-$GITHUB_SHA")
+          services=(backend runner)
           if [[ "$GITHUB_REF" == refs/heads/testing ]]; then
             tags+=(testing)
+            services+=(demo)
           fi
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             tags+=("$GITHUB_REF_NAME")
@@ -67,15 +69,19 @@ jobs:
               tags+=(latest)
             fi
           fi
-          for service in backend runner; do
-            docker build --file deployment/Dockerfile --target "$service" \
+          for service in "${services[@]}"; do
+            build_options=(--file deployment/Dockerfile --target "$service")
+            if [[ "$service" == demo ]]; then
+              build_options=(--file deployment/Dockerfile.demo)
+            fi
+            docker build "${build_options[@]}" \
               --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
               --label "org.opencontainers.image.revision=$GITHUB_SHA" \
               --tag "$prefix-$service:${tags[0]}" .
           done
           printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           for tag in "${tags[@]}"; do
-            for service in backend runner; do
+            for service in "${services[@]}"; do
               image="$prefix-$service"
               if [[ "$tag" != "${tags[0]}" ]]; then
                 docker tag "$image:${tags[0]}" "$image:$tag"

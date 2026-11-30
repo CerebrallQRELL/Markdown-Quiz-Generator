@@ -122,7 +122,8 @@ def package():
     docker_files = [ROOT / name for name in ('docker-compose.yml', 'docker-compose.dev.yml', '.env.example',
                                             'requirements-dev.txt', 'pyproject.toml')]
     # Read each name from the supplied literal.
-    for name in ('docker-compose.demo.yml', 'docker-compose.demo.dev.yml', 'Start-Demo.cmd', 'Stop-Demo.cmd'):
+    for name in ('docker-compose.demo.yml', 'docker-compose.demo.dev.yml', 'docker-compose.truenas.yml',
+                 'docker-compose.truenas-gui.yml', 'Start-Demo.cmd', 'Stop-Demo.cmd'):
         # Take this branch when (ROOT / name).exists().
         if (ROOT / name).exists():
             # Append ROOT / name to docker_files.

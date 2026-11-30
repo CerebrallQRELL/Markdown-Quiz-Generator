@@ -1,0 +1,154 @@
+# Paste into TrueNAS Apps > Discover Apps > Install via YAML.
+# In obsidian.environment, set PASSWORD to a strong password and
+# SELKIES_ALLOWED_ORIGINS to your browser address (for example https://192.168.1.50:3180).
+# Then visit that address and sign in as obsidian. The desktop uses a self-signed
+# certificate for direct LAN access. Trust it only after verifying it on your NAS.
+# For a reverse proxy, add its HTTPS browser origin to SELKIES_ALLOWED_ORIGINS.
+name: markdown-quiz-gui-testing
+
+x-demo-image: &demo-image
+  image: ${QUIZ_IMAGE_PREFIX:-ghcr.io/cerebrallqrell/markdown-quiz-generator}-demo:${QUIZ_IMAGE_TAG:-testing}
+  pull_policy: always
+
+services:
+  init:
+    <<: *demo-image
+    entrypoint: [python, /app/seed_demo.py]
+    environment:
+      MULTIPLE_CHOICE_MODEL: ${MULTIPLE_CHOICE_MODEL:-qwen2.5:3b}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5-coder:7b}
+    volumes:
+      - desktop:/config
+  backend:
+    <<: *demo-image
+    restart: unless-stopped
+    entrypoint: [python, /app/run_demo_backend.py]
+    environment:
+      QUIZ_HOSTNAME: localhost
+      MQ_DEMO_PAIRING: "1"
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_MODEL: ${MULTIPLE_CHOICE_MODEL:-qwen2.5:3b}
+      VAULT_PATH: /config/vault
+      DATA_PATH: /data
+      SANDBOX_IMAGE: ${SANDBOX_IMAGE:-python:3.13-alpine}
+      QUIZ_RUNNER_SOCKET: /run/quiz-runner/runner.sock
+      QUIZ_RUNNER_TOKEN_FILE: /run/quiz-runner/token
+    volumes:
+      - desktop-pairing:/run/quiz-desktop
+      - security:/certs
+      - desktop:/config:ro
+      - study:/data
+      # The API and desktop use loopback for quiz traffic. Docker execution
+      # uses an authenticated socket in a separate, read-only mounted channel.
+      - runner-channel:/run/quiz-runner:ro
+    # The browser desktop uses this namespace. The quiz API itself binds only
+    # to loopback inside it, and is never published to the host or LAN.
+    ports:
+      - target: 3001
+        published: "${OBSIDIAN_PORT:-3180}"
+        host_ip: ${OBSIDIAN_BIND_ADDRESS:-0.0.0.0}
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      ollama:
+        condition: service_healthy
+      runner:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, python, /app/bootstrap_server.py, --ready]
+      interval: 10s
+      timeout: 15s
+      retries: 30
+      start_period: 30s
+  obsidian:
+    image: lscr.io/linuxserver/obsidian@sha256:de6f29048621ee475bf14a7554eabf4799d83b2181566a4fdc9f58c009d6a1dc
+    network_mode: service:backend
+    restart: unless-stopped
+    environment:
+      MQ_DOCKER_DESKTOP: "1"
+      PUID: "1000"
+      PGID: "1000"
+      TZ: America/Chicago
+      TITLE: Markdown Quiz Demo
+      # Reopen Obsidian after Close window instead of leaving an empty desktop.
+      RESTART_APP: "true"
+      NO_GAMEPAD: "true"
+      NO_WEBCAM: "true"
+      SELKIES_ENABLE_CLIPBOARD: "false|locked"
+      SELKIES_FILE_TRANSFERS: ""
+      SELKIES_AUDIO_ENABLED: "false|locked"
+      SELKIES_MICROPHONE_ENABLED: "false|locked"
+      CUSTOM_USER: obsidian
+      PASSWORD: '${OBSIDIAN_PASSWORD:?replace this expression with a strong password}'
+      SELKIES_ALLOWED_ORIGINS: 'https://${OBSIDIAN_HOST:?replace this expression with the NAS LAN IP or hostname}:${OBSIDIAN_PORT:-3180}'
+    volumes:
+      - desktop:/config
+      - desktop-pairing:/run/quiz-desktop:ro
+    shm_size: 1gb
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  runner:
+    image: ${QUIZ_IMAGE_PREFIX:-ghcr.io/cerebrallqrell/markdown-quiz-generator}-runner:${QUIZ_IMAGE_TAG:-testing}
+    pull_policy: always
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      QUIZ_RUNNER_SOCKET: /run/quiz-runner/runner.sock
+      QUIZ_RUNNER_TOKEN_FILE: /run/quiz-runner/token
+      QUIZ_RUNNER_REGISTRY: /runner-state/images.json
+      SANDBOX_IMAGE: ${SANDBOX_IMAGE:-python:3.13-alpine}
+      SANDBOX_TIMEOUT: ${SANDBOX_TIMEOUT:-5}
+      SANDBOX_MEMORY: ${SANDBOX_MEMORY:-128m}
+      SANDBOX_CPUS: ${SANDBOX_CPUS:-0.5}
+      DOCKER_CONFIG: /tmp/docker
+    tmpfs:
+      - /tmp
+    volumes:
+      # Only the trusted runner can manage sandbox containers on the host.
+      - /var/run/docker.sock:/var/run/docker.sock
+      - runner-channel:/run/quiz-runner
+      - runner-state:/runner-state
+    healthcheck:
+      test: [CMD, python, -c, "import os; from quiz_backend.services.runner_transport import runner_request; assert runner_request('health', image=os.environ['SANDBOX_IMAGE'])['available']"]
+      interval: 10s
+      timeout: 15s
+      retries: 6
+      start_period: 11m
+
+  ollama:
+    image: ${QUIZ_OLLAMA_IMAGE:-ollama/ollama:latest}
+    restart: unless-stopped
+    volumes:
+      - models:/root/.ollama
+    healthcheck:
+      test: [CMD, ollama, list]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  model-setup:
+    image: ${QUIZ_OLLAMA_IMAGE:-ollama/ollama:latest}
+    restart: "on-failure:3"
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      MULTIPLE_CHOICE_MODEL: ${MULTIPLE_CHOICE_MODEL:-qwen2.5:3b}
+      MODEL: ${OLLAMA_MODEL:-qwen2.5-coder:7b}
+    entrypoint: [/bin/sh, -c]
+    command: ['for model in "$$MULTIPLE_CHOICE_MODEL" "$$MODEL"; do ollama show "$$model" >/dev/null 2>&1 || ollama pull "$$model" || exit 1; done']
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+volumes:
+  desktop:
+  study:
+  security:
+  desktop-pairing:
+  runner-channel:
+  runner-state:
+  models:
