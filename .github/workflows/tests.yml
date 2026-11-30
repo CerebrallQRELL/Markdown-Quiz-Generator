@@ -42,7 +42,7 @@ jobs:
       - name: Validate a YAML-only installation
         run: |
           deployment_dir="$(mktemp -d)"
-          cp docker-compose.yml "$deployment_dir/"
+          cp docker-compose.yml docker-compose.truenas.yml "$deployment_dir/"
           cd "$deployment_dir"
           QUIZ_IMAGE_TAG=ci-validation docker compose config --format json > resolved.json
           python3 - <<'PY'
@@ -54,6 +54,22 @@ jobs:
           for name in ("backend", "runner"):
               image = services[name]["image"]
               assert image.startswith("ghcr.io/") and image.endswith(f"-{name}:ci-validation"), image
+          PY
+          docker compose -f docker-compose.truenas.yml config --format json > truenas.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          production = json.loads(Path("resolved.json").read_text())["services"]
+          truenas = json.loads(Path("truenas.json").read_text())["services"]
+          for name in ("backend", "runner"):
+              production[name]["image"] = production[name]["image"].removesuffix(":ci-validation") + ":testing"
+              production[name]["pull_policy"] = "always"
+          production["backend"]["ports"][0]["host_ip"] = "0.0.0.0"
+          production["backend"]["environment"]["QUIZ_HOSTNAME"] = "quiz.example.org"
+          for name in production.keys() & truenas.keys():
+              assert production[name] == truenas[name], f"TrueNAS service differs from production: {name}"
+          assert production.keys() == truenas.keys()
           PY
 
   obsidian-plugin:
