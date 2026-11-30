@@ -1,16 +1,17 @@
 # Start the demo stack with a seeded vault and the shared execution runner.
 name: markdown-quiz-demo
 include:
-  - path: deployment/compose.runner.yaml
   - path: deployment/compose.ollama.yaml
 
 x-demo-image: &demo-image
-  image: markdown-quiz-demo-backend:1.4.0
-  build:
-    context: .
-    dockerfile: deployment/Dockerfile.demo
+  image: ${QUIZ_IMAGE_PREFIX:-ghcr.io/cerebrallqrell/markdown-quiz-generator}-demo:${QUIZ_IMAGE_TAG:-testing}
+  pull_policy: always
 
 services:
+  runner:
+    extends:
+      file: deployment/compose.runner.yaml
+      service: runner
   init:
     <<: *demo-image
     entrypoint: [python, /app/seed_demo.py]
@@ -88,6 +89,8 @@ services:
         condition: service_healthy
 
 volumes:
+  runner-channel:
+  runner-state:
   desktop:
   study:
   security:

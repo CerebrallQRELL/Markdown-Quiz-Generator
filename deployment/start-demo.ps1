@@ -9,17 +9,13 @@ if (Test-Path -LiteralPath (Join-Path $sourceRoot 'docker-compose.demo.yml')) {
     # Use this directory as the Compose project root.
     $demoRoot = $sourceRoot
     # Choose Compose files for this installation.
-    $composeArgs = @('compose', '-f', 'docker-compose.demo.yml', '-f', 'docker-compose.demo.dev.yml')
-    # Track whether live source reload is available.
-    $development = $true
+    $composeArgs = @('compose', '-f', 'docker-compose.demo.yml')
 # Handle Test-Path -LiteralPath (Join-Path $PSScriptRoot 'compose.yaml' before proceeding.
 } elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'compose.yaml')) {
     # Use this directory as the Compose project root.
     $demoRoot = $PSScriptRoot
     # Choose Compose files for this installation.
     $composeArgs = @('compose', '-f', 'compose.yaml')
-    # Track whether live source reload is available.
-    $development = $false
 } else {
     # Stop setup and explain the missing prerequisite.
     throw 'Run this launcher from the source checkout or extract the complete demo ZIP first.'
@@ -67,7 +63,7 @@ try {
     Write-Output 'Starting the isolated demo. First-time image/model downloads can take several minutes.'
     # Recreate both members of the shared network namespace together on every launch.
     $composeFiles = $composeArgs | Select-Object -Skip 1
-    & (Join-Path $demoRoot 'deployment/quiz-compose.cmd') @composeFiles up -d --build --force-recreate --wait --wait-timeout 1200
+    & (Join-Path $demoRoot 'deployment/quiz-compose.cmd') @composeFiles up -d --remove-orphans --force-recreate --wait --wait-timeout 1200
     # Handle $LASTEXITCODE -ne 0 before proceeding.
     if ($LASTEXITCODE -ne 0) { throw "Demo startup failed. Run docker $($composeArgs -join ' ') logs to inspect it." }
     # Use the loopback address published by Compose.
@@ -91,8 +87,6 @@ try {
     if (-not $webReady) { throw "The browser desktop did not respond. Inspect docker $($composeArgs -join ' ') logs obsidian." }
     # Report launcher status to the caller.
     Write-Output "Demo ready: $url"
-    # Handle $development before proceeding.
-    if ($development) { Write-Output 'Source development enabled: Python reloads and plugin edits rebuild/reload automatically.' }
     # Report launcher status to the caller.
     Write-Output 'Only test files are included. Review any Obsidian trust prompt yourself; no permission prompts are bypassed.'
     # Handle -not $PrepareOnly before proceeding.

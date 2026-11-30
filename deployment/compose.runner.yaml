@@ -1,9 +1,7 @@
 services:
   runner:
-    build:
-      context: ..
-      dockerfile: deployment/Dockerfile
-      target: runner
+    image: ${QUIZ_IMAGE_PREFIX:-ghcr.io/cerebrallqrell/markdown-quiz-generator}-runner:${QUIZ_IMAGE_TAG:-testing}
+    pull_policy: always
     restart: unless-stopped
     network_mode: none
     read_only: true

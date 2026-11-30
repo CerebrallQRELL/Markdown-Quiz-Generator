@@ -42,6 +42,7 @@ jobs:
       - name: Validate a YAML-only installation
         run: |
           deployment_dir="$(mktemp -d)"
+          docker compose -f docker-compose.demo.yml config --format json > "$deployment_dir/local-gui.json"
           cp docker-compose.yml docker-compose.truenas.yml docker-compose.truenas-gui.yml "$deployment_dir/"
           cd "$deployment_dir"
           QUIZ_IMAGE_TAG=ci-validation docker compose config --format json > resolved.json
@@ -78,6 +79,10 @@ jobs:
           from pathlib import Path
 
           services = json.loads(Path("gui.json").read_text())["services"]
+          local = json.loads(Path("local-gui.json").read_text())["services"]
+          for name in ("init", "backend", "runner", "obsidian"):
+              assert local[name]["image"] == services[name]["image"], name
+              assert "build" not in local[name], name
           assert all("build" not in service for service in services.values())
           assert services["init"]["image"] == services["backend"]["image"]
           assert services["backend"]["image"].endswith("-demo:testing")

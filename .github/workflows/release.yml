@@ -58,16 +58,9 @@ jobs:
           set -euo pipefail
           prefix="ghcr.io/${GITHUB_REPOSITORY,,}"
           tags=("sha-$GITHUB_SHA")
-<<<<<<< Updated upstream
-          services=(backend runner)
-          if [[ "$GITHUB_REF" == refs/heads/testing ]]; then
-            tags+=(testing)
-            services+=(demo)
-=======
           services=(backend runner demo)
           if [[ "$GITHUB_REF" == refs/heads/testing ]]; then
             tags+=(testing)
->>>>>>> Stashed changes
           fi
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             tags+=("$GITHUB_REF_NAME")

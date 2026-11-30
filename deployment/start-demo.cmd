@@ -6,7 +6,7 @@ if exist "%~dp0..\docker-compose.demo.yml" (
     rem Resolve relative build paths from the demo directory.
     pushd "%~dp0.."
     rem Select the Compose files used by start and stop.
-    set "DEMO_COMPOSE=-f docker-compose.demo.yml -f docker-compose.demo.dev.yml"
+    set "DEMO_COMPOSE=-f docker-compose.demo.yml"
 rem Locate the Compose file for this installation.
 ) else if exist "%~dp0compose.yaml" (
     rem Resolve relative build paths from the demo directory.
@@ -49,7 +49,7 @@ goto engine
 rem Report the current demo status.
 echo Starting the demo. First-time downloads can take several minutes.
 rem Build the stack and wait for healthy services.
-call "deployment\quiz-compose.cmd" %DEMO_COMPOSE% up -d --build --force-recreate --wait --wait-timeout 1200
+call "deployment\quiz-compose.cmd" %DEMO_COMPOSE% up -d --remove-orphans --force-recreate --wait --wait-timeout 1200
 rem Handle a failed Docker command.
 if errorlevel 1 goto failed
 rem Report the current demo status.

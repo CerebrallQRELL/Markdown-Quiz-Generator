@@ -1,13 +1,23 @@
 # Source checkout: keep the GUI and API on the same running network namespace.
+x-demo-build: &demo-build
+  image: markdown-quiz-demo-backend:dev
+  pull_policy: build
+  build:
+    context: .
+    dockerfile: deployment/Dockerfile.demo
+
 services:
+  init:
+    <<: *demo-build
   backend:
+    <<: *demo-build
     environment:
       MQ_DEMO_DEVELOPMENT: "1"
     volumes:
       - ./quiz_backend:/app/quiz_backend:ro
       - ./deployment/run_demo_backend.py:/app/run_demo_backend.py:ro
   plugin-dev:
-    image: markdown-quiz-demo-plugin-dev:1.4.0
+    image: markdown-quiz-demo-plugin-dev:dev
     build:
       context: .
       dockerfile: deployment/Dockerfile.demo
@@ -31,3 +41,10 @@ services:
     depends_on:
       plugin-dev:
         condition: service_healthy
+  runner:
+    image: markdown-quiz-demo-runner:dev
+    pull_policy: build
+    build:
+      context: .
+      dockerfile: deployment/Dockerfile
+      target: runner
