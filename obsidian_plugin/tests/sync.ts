@@ -27,7 +27,7 @@ function fixture() {
   // Call Object.assign with plugin.
   Object.assign(plugin, {
     // Supply active for the enclosing object.
-    active: true,
+    active: true, connected: true,
     // Supply ready for the enclosing object.
     ready: true,
     // Supply settings for the enclosing object.
