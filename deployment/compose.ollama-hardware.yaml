@@ -1,0 +1,24 @@
+# Compose imports only the selected template into the Ollama service.
+services:
+  cpu:
+    image: ollama/ollama:latest
+  nvidia:
+    image: ollama/ollama:latest
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+  rocm:
+    image: ollama/ollama:rocm
+    devices:
+      - /dev/kfd:/dev/kfd
+      - /dev/dri:/dev/dri
+  vulkan:
+    image: ollama/ollama:latest
+    devices:
+      - /dev/dri:/dev/dri
+    environment:
+      OLLAMA_VULKAN: "1"

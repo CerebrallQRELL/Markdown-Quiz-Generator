@@ -1,63 +1,87 @@
-# Local and server setup (1.3.9)
+# Docker server deployment
 
-## Local Windows package
-Extract the **markdown-quiz-local-1.3.9.zip** download. In PowerShell, run `./deployment/install-local.ps1`. If PowerShell blocks a downloaded file, review it then use `Unblock-File ./deployment/install-local.ps1` under your normal execution policy. `-PlanOnly` prints the plan without changing the computer.
-
-Setup installs Python 3.13, Ollama, and Docker Desktop via Windows Package Manager, starts the services, pulls the Python sandbox image and qwen2.5-coder:7b model. Internet and sufficient disk/RAM are required. Windows App Installer/winget is a prerequisite. Docker may need WSL, enabled virtualization, an administrator prompt, license acceptance, or a restart. Rerun setup after completing those OS steps. This is an online setup bundle, not a portable Docker engine or offline model download. Logs are in `%LOCALAPPDATA%/MarkdownQuizSetup`.
-
-Copy `markdown-quiz-generator` into `<your vault>/.obsidian/plugins/` and enable it. Restart Obsidian after installation so PATH refreshes. Choose **Local computer**, backend `http://127.0.0.1:8765`, then **Start backend**. If Python is not found, select its executable in settings. Use the Ollama model dropdown after the backend starts. Existing JSON answers are reused; missing distractors alone require generation.
-
-Start backend replaces a different bundled backend version through its local restart endpoint. For old versions without that endpoint, Windows verifies that the listening process is Python running this plugin folder's exact backend.py before stopping it. Unrelated services/other installations must be stopped manually. Server mode only checks connectivity; it never stops a remote service.
-
-## Server package
-Extract **markdown-quiz-server-1.3.9.zip** (or clone this GitHub repository). With Docker and Compose installed, copy `.env.example` to `.env` and run from the project root:
+Use a Linux Docker host with Docker Compose v2. From a persistent directory, download the standalone YAML and environment template directly from the repository.
 
 ```sh
-docker compose up --build
+repo=https://raw.githubusercontent.com/CerebrallQRELL/Markdown-Quiz-Generator
+ref=main
+curl --fail --location "$repo/$ref/docker-compose.yml" --output docker-compose.yml
+curl --fail --location "$repo/$ref/.env.example" --output .env.example
+cp -n .env.example .env
 ```
 
-It builds the API, starts Ollama, prepares the sandbox image, pulls the model, and creates a random token and private HTTPS CA in the `security` Docker volume. Python and OpenSSL run inside Docker. Leave `QUIZ_API_TOKEN` blank for a generated token, or set at least 32 random ASCII characters in `.env`. Read the token with `docker compose exec backend cat /certs/token`. Restarting preserves credentials and study/model volumes; server certificates renew at startup when less than 30 days remain. Restart at least yearly for certificate renewal. This is a single trusted-user deployment. Obsidian remains a separately installed desktop UI, an exception to the course's Docker-only requirement.
+For a versioned install, set `ref` to a published release tag before downloading and set `QUIZ_IMAGE_TAG` to the same tag in `.env`. You can also extract `markdown-quiz-server-<version>.zip` into the deployment directory. [GitHub Releases](https://github.com/CerebrallQRELL/Markdown-Quiz-Generator/releases)
 
-The API uses TLS 1.2 or newer and binds to server loopback only. Export its public CA with `docker compose cp backend:/certs/ca.crt ./quiz-ca.crt`, securely copy it to the client, and trust this CA in your operating system's certificate store. Do not copy private keys. For an SSH connection, keep this tunnel open:
+Release automation publishes the backend and runner images for Linux amd64 after the Python and plugin checks pass. Versioned releases publish matching version tags and update `latest`. Manually dispatched branch builds publish `sha-<full commit SHA>`. Use the same tag for both images by setting `QUIZ_IMAGE_TAG`. If the packages are private, sign in on the host with `docker login ghcr.io` using a GitHub token with `read:packages` and access to both packages. Public packages support anonymous pulls.
+
+## Start an HTTPS server
+
+Create DNS pointing to the Docker host. In the project's `.env`, set these values using your own hostname and the host interface you intend to publish.
+
+```dotenv
+QUIZ_HOSTNAME=quiz.example.org
+QUIZ_BIND_ADDRESS=0.0.0.0
+QUIZ_HOST_PORT=8765
+QUIZ_IMAGE_TAG=latest
+```
+
+For upgrades, set `QUIZ_IMAGE_TAG` to the matching version shown on the release. Bind to a LAN or VPN interface when possible and allow the configured TCP port through the firewall for your clients. The default binding is loopback.
 
 ```sh
-ssh -N -L 8766:127.0.0.1:8765 YOUR_USER@YOUR_SERVER
+docker compose pull
+docker compose up -d --no-build
+docker compose ps -a
+docker compose logs --tail 30 backend
+docker compose cp backend:/certs/ca.crt ./quiz-ca.crt
 ```
 
-In Obsidian choose **Server**, URL `https://127.0.0.1:8766` for SSH or `https://127.0.0.1:8765` on the Docker host, and paste the token into **Backend token (session only)**. Enter it again after reopening Obsidian. For internet access, use the Cloudflare Tunnel configuration below. Do not expose port 8765 directly to the internet or disable certificate verification.
+The backend generates a private CA, a hostname-valid server certificate, and a ten-minute pairing code. Logs show the HTTPS endpoint, leaf certificate SHA-256 fingerprint and code. Send the **public** CA certificate and fingerprint to the client through a trusted channel. In Obsidian select **Remote Docker Server**, enter `https://quiz.example.org:8765`, paste the CA, optionally pin the leaf fingerprint, enter the code, and click **Pair**. The client validates the chain, hostname and any configured pin before sending credentials or vault data.
 
-Server mode uploads Markdown copies from the active vault (up to 800 KB per note; 20,000 notes), then reconciles removed notes after a successful full upload. It never reads a client-specified server path or writes answers back to the Obsidian vault. Notes are stored in the server's study volume, separated by a random vault key persisted in plugin settings. Treat that key and the server token as private. Duplicate vault keys share study data: keep the plugin data when reinstalling, but do not copy it to unrelated vaults. Attachments and plugin files are not uploaded. Back up the study and security volumes and .env securely. TLS protects traffic; stored notes and backups still need host/disk protection. A rescan retries incomplete uploads.
+Each successful pairing consumes its code. Eight failed attempts exhaust it. To pair another device or replace an expired code without restarting the service:
 
-The trusted backend has Docker socket access to create restricted sibling sandbox containers. Student containers receive no socket or vault mounts, no network, a read-only root, unprivileged UID, resource limits, and execution timeout. Run this stack on a dedicated trusted host; Docker socket access is administrative authority. Ollama is internal to the Compose network. CPU inference is the default; provision appropriate RAM for your model.
-
-Update by replacing package code and running `docker compose up -d --build`. The optional Linux wrapper `sh deployment/setup-server.sh` runs the same stack in the background. Stop with `docker compose down` (without `-v` to preserve data). Add models using `docker compose exec ollama ollama pull MODEL`, then reopen plugin settings. Inspect initial model setup using `docker compose logs model-setup`.
-
-### Cloudflare Tunnel later
-
-Run `cloudflared` on the same host as Docker. After creating your named tunnel and DNS route, add this ingress rule to its configuration (replace the hostname and absolute CA path):
-
-```yaml
-ingress:
-  - hostname: quiz.example.com
-    service: https://127.0.0.1:8765
-    originRequest:
-      originServerName: localhost
-      caPool: /absolute/path/to/quiz-ca.crt
-      noTLSVerify: false
-  - service: http_status:404
+```sh
+docker compose exec backend python /app/bootstrap_server.py --pair
 ```
 
-Keep your tunnel ID and credentials configuration as supplied by Cloudflare. Copy `ca.crt` to a location readable by the `cloudflared` service and use that path in `caPool`; keep both private keys on the server. The public HTTPS URL uses Cloudflare's browser-trusted certificate, so Obsidian does not need your local CA for this connection. Keep backend token authentication enabled. See [Cloudflare's tunnel setup](https://developers.cloudflare.com/tunnel/features/locally-managed-tunnels/create-local-tunnel/) and [origin TLS settings](https://developers.cloudflare.com/tunnel/reference/origin-parameters/).
+The new code appears in that command's terminal output and supersedes the previous code. **Renew** and **Disconnect** affect the current credential. Restarting the backend preserves valid clients. For a lost device, run `docker compose exec backend python -m quiz_backend.credentials --revoke-all` and re-pair the devices you trust.
 
-Official runtime instructions: https://docs.docker.com/desktop/setup/install/windows-install/ and https://docs.ollama.com/docker
+With a publicly trusted reverse proxy, use its HTTPS origin and leave the plugin CA field empty. Configure the proxy's upstream to use HTTPS, verify the generated CA, and match its upstream hostname. Pin the certificate actually presented to Obsidian. The backend fingerprint applies to direct TLS connections. Generated leaf certificates renew on startup when fewer than 30 days remain. Verify any new fingerprint before updating a pin.
 
-## Programs using input()
-Before starting Coding or inline practice, enter one response per line in **Program input**. For two numeric prompts, enter `5`, a newline, then `4`. The same input is shown with the question and used for expected output and every retry. Use Start over to change it. Missing lines produce an actionable message. Input is saved in plugin settings/session data; do not use secrets. Source notes remain unchanged.
+## TrueNAS
 
-Silent code blocks are skipped during coding-question preparation without changing mastery. Remaining matching blocks fill the requested count where available. Bare expressions are no longer automatically wrapped in print(); use explicit output for a quiz question. The pre-start count is a candidate count; output is checked inside the sandbox when preparing each question.
+On Docker-based TrueNAS SCALE 24.10 or later, configure an Apps pool and choose **Apps → Discover Apps → Install via YAML**. Use `markdown-quiz` as the app name and paste the raw repository YAML into **Custom Config**. Replace the defaults for `QUIZ_HOSTNAME`, `QUIZ_BIND_ADDRESS`, `QUIZ_HOST_PORT` and `QUIZ_IMAGE_TAG` directly in the pasted YAML. Replace the port in both `QUIZ_PUBLIC_PORT` and `ports` if you change it. Use the host-shell installation above with an `.env` on a persistent dataset if you need authenticated GHCR pulls or prefer managing the stack from the CLI. Start one instance with either method. [Raw Compose YAML](https://raw.githubusercontent.com/CerebrallQRELL/Markdown-Quiz-Generator/main/docker-compose.yml) · [TrueNAS custom app guide](https://apps.truenas.com/managing-apps/installing-custom-apps/)
 
-## Choosing an LLM
-Expand **Generation settings** in the quiz menu or during a quiz to choose the generation source and Multiple Choice model. The model picker lists the connected Ollama service’s installed models. Use **Refresh models** after installing another model, or choose **Enter model name…** to enter one manually. Saved models remain selectable when the list cannot load; Ollama must be running with that model installed to generate questions. The section remembers whether it is expanded. Selection is saved and applied with the next start/regenerate request; existing cached answers are preserved. Regeneration is available before answering a question. Multiple-choice regeneration uses that model. Coding regeneration currently uses the deterministic Python variation generator and remains available without Ollama.
+The Compose file uses CPU Ollama by default and preserves downloaded models. The API can be healthy during the initial downloads. Check `model-setup` for successful completion. Keep `ollama` and `runner` unexposed. To update, select a new matching release tag, pull the images and recreate the services with the same Compose project name and volumes.
 
-### Separate model preferences
-Multiple Choice model and Coding model are saved independently in plugin settings. The quiz menu shows the active type; regeneration and inline practice use the actual question type. Existing installations fall back to the previous shared preference until each type is changed. Sessions retain their own model for subsequent questions and regeneration. Coding still uses the built-in Python generator; its saved LLM preference does not change that implementation.
+For a host with GPU support, apply the appropriate [Ollama hardware settings](https://github.com/CerebrallQRELL/Markdown-Quiz-Generator/blob/HEAD/deployment/compose.ollama-hardware.yaml) to the `ollama` service, using an additional Compose override or editing the TrueNAS YAML. Keep the device mappings scoped to `ollama`. For ROCm, select `ollama/ollama:rocm` with `QUIZ_OLLAMA_IMAGE`.
+
+## Persistence and backup
+
+The named study volume contains `/data/notes` and per-vault JSON under `/data/vaults`. The security volume at `/certs` contains the CA, private keys and hashed client credentials. Back up both, along with the plugin's vault key. The runner keeps its image registry in `runner-state`. Include that volume in server backups when you use custom sandbox library images. Stop writers during a backup. The following POSIX-shell example backs up study data and credentials.
+
+```sh
+mkdir -p "$HOME/quiz-backups"
+docker compose stop backend
+docker compose run --rm --no-deps -v "$HOME/quiz-backups:/backup" --entrypoint sh backend -c 'umask 077 && tar czf "/backup/quiz-$(date +%Y%m%d-%H%M%S).tgz" /data /certs'
+docker compose start backend
+```
+
+Keep archives encrypted and restrict access. Restore into **fresh** study and security volumes with the backend stopped, extracting the archive at the container root so `data/` and `certs/` return to their mounted locations. Back up the original Markdown vault separately. `docker compose down` preserves named volumes. The `-v` flag deletes them. Model downloads use a separate cache volume.
+
+## CLI and troubleshooting
+
+Run `docker compose exec backend python -m quiz_backend --vault /sample --data /data/cli` to use the terminal with example notes and its own progress. To use another source, mount it read-only in a one-off Compose CLI container. Use a separate CLI data directory to avoid concurrent writers to a plugin database.
+
+| Symptom | Check |
+| --- | --- |
+| Docker unavailable or backend missing | Run `docker info` and `docker compose ps -a`. Start Docker Desktop and provision the project once. |
+| TLS verification fails | Check the URL, server clock, public CA and pinned leaf. For a renamed host, set the hostname and recreate the backend. |
+| Pairing rejected | Issue a fresh code on the server. Check OS keychain availability if saving the credential fails. |
+| Model or sandbox offline | Inspect `docker compose logs model-setup ollama runner`. The API can be ready during model downloads. |
+| Local Stop refused | Another local plugin client is connected, the backend is externally owned, or its container was restarted independently. The administrator can inspect Compose state. |
+
+## Security boundary
+
+The API handles notes and model requests for one trusted user and their devices. Paired devices share that user's access. Uploaded Markdown and study files are stored on disk. Restrict host, volume, log and backup access accordingly. Only allow trusted plugins in paired Obsidian vaults.
+
+The API has an authenticated private Unix socket to the fixed-function execution runner. The runner has no network and is the only application service with Docker daemon access. Quiz submissions run in disposable restricted containers. Docker administration remains a host-level privilege. The desktop lifecycle supervisor accepts local IPC and acts only on the designated Compose backend. Remote connections never create a supervisor. For cloud generation, configure approved hosts in `QUIZ_CLOUD_HOSTS` and enter provider keys in the plugin's session controls.

@@ -1,5 +1,0 @@
-# Optional: let a host Python backend use Docker's Ollama over loopback.
-services:
-  ollama:
-    ports:
-      - "127.0.0.1:11434:11434"

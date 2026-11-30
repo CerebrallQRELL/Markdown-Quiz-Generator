@@ -12,3 +12,6 @@ node_modules/
 dist/
 plugin/
 obsidian-data/
+
+*.key
+quiz-backup*.tar*

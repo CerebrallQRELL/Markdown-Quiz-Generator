@@ -1,7 +1,11 @@
+# Start the demo stack with a seeded vault and the shared execution runner.
 name: markdown-quiz-demo
+include:
+  - path: deployment/compose.runner.yaml
+  - path: deployment/compose.ollama.yaml
 
 x-demo-image: &demo-image
-  image: markdown-quiz-demo-backend:1.3.9
+  image: markdown-quiz-demo-backend:1.4.0
   build:
     context: .
     dockerfile: deployment/Dockerfile.demo
@@ -11,41 +15,32 @@ services:
     <<: *demo-image
     entrypoint: [python, /app/seed_demo.py]
     environment:
+      MULTIPLE_CHOICE_MODEL: ${MULTIPLE_CHOICE_MODEL:-qwen2.5:3b}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5-coder:7b}
     volumes:
       - desktop:/config
-  ollama:
-    image: ollama/ollama:latest
-    volumes:
-      - models:/root/.ollama
-    healthcheck:
-      test: [CMD, ollama, list]
-      interval: 5s
-      timeout: 5s
-      retries: 30
-  model-setup:
-    image: ollama/ollama:latest
-    environment:
-      OLLAMA_HOST: http://ollama:11434
-      MODEL: ${OLLAMA_MODEL:-qwen2.5-coder:7b}
-    entrypoint: [/bin/sh, -c]
-    command: ['ollama show "$$MODEL" >/dev/null 2>&1 || ollama pull "$$MODEL"']
-    depends_on:
-      ollama:
-        condition: service_healthy
   backend:
     <<: *demo-image
     restart: unless-stopped
     entrypoint: [python, /app/run_demo_backend.py]
     environment:
-      QUIZ_API_TOKEN: ""
+      QUIZ_HOSTNAME: localhost
+      MQ_DEMO_PAIRING: "1"
       OLLAMA_URL: http://ollama:11434
-      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5-coder:7b}
+      OLLAMA_MODEL: ${MULTIPLE_CHOICE_MODEL:-qwen2.5:3b}
+      VAULT_PATH: /config/vault
       DATA_PATH: /data
+      SANDBOX_IMAGE: ${SANDBOX_IMAGE:-python:3.13-alpine}
+      QUIZ_RUNNER_SOCKET: /run/quiz-runner/runner.sock
+      QUIZ_RUNNER_TOKEN_FILE: /run/quiz-runner/token
     volumes:
+      - desktop-pairing:/run/quiz-desktop
+      - security:/certs
       - desktop:/config:ro
       - study:/data
-      - /var/run/docker.sock:/var/run/docker.sock
+      # The API and desktop use loopback for quiz traffic. Docker execution
+      # uses an authenticated socket in a separate, read-only mounted channel.
+      - runner-channel:/run/quiz-runner:ro
     # The browser desktop uses this namespace. The quiz API itself binds only
     # to loopback inside it, and is never published to the host or LAN.
     ports:
@@ -55,8 +50,10 @@ services:
         condition: service_completed_successfully
       model-setup:
         condition: service_completed_successfully
+      runner:
+        condition: service_healthy
     healthcheck:
-      test: [CMD, python, -c, "import json,urllib.request; h=json.load(urllib.request.urlopen('http://127.0.0.1:8765/health',timeout=10)); assert h['sandbox'] and h['ollama']"]
+      test: [CMD, python, /app/bootstrap_server.py, --ready]
       interval: 10s
       timeout: 15s
       retries: 30
@@ -82,6 +79,7 @@ services:
       SELKIES_ALLOWED_ORIGINS: http://localhost:3180,http://127.0.0.1:3180
     volumes:
       - desktop:/config
+      - desktop-pairing:/run/quiz-desktop:ro
     shm_size: 1gb
     depends_on:
       backend:
@@ -90,4 +88,5 @@ services:
 volumes:
   desktop:
   study:
-  models:
+  security:
+  desktop-pairing:

@@ -1,8 +1,11 @@
+# Check changes on pushes and pull requests. Python and plugin jobs install and test their own dependencies.
 name: Tests
 
 on:
   push:
   pull_request:
+  workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -20,13 +23,38 @@ jobs:
         run: python -m pip install -r requirements-dev.txt
       - name: Lint Python
         run: python -m ruff check .
+      - name: Validate development Compose
+        run: docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile test config --quiet
       - name: Run Python and Docker integration tests
         env:
           RUN_DOCKER_TESTS: '1'
         run: |
           docker pull python:3.13-alpine
           python -m unittest discover -s tests -v
-          python scripts/smoke_http.py
+      - name: Smoke-test the Docker HTTPS API
+        run: python scripts/smoke_http.py
+
+  production-compose:
+    name: Standalone production Compose
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate a YAML-only installation
+        run: |
+          deployment_dir="$(mktemp -d)"
+          cp docker-compose.yml "$deployment_dir/"
+          cd "$deployment_dir"
+          QUIZ_IMAGE_TAG=ci-validation docker compose config --format json > resolved.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          services = json.loads(Path("resolved.json").read_text())["services"]
+          assert all("build" not in service for service in services.values())
+          for name in ("backend", "runner"):
+              image = services[name]["image"]
+              assert image.startswith("ghcr.io/") and image.endswith(f"-{name}:ci-validation"), image
+          PY
 
   obsidian-plugin:
     name: Obsidian plugin build and tests
@@ -47,6 +75,9 @@ jobs:
       - name: Build plugin
         working-directory: obsidian_plugin
         run: pnpm build
+      - name: Audit plugin dependencies
+        working-directory: obsidian_plugin
+        run: pnpm audit --audit-level high
       - name: Run plugin tests
         working-directory: obsidian_plugin
         run: pnpm test

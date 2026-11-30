@@ -7,7 +7,7 @@ services:
       - ./quiz_backend:/app/quiz_backend:ro
       - ./deployment/run_demo_backend.py:/app/run_demo_backend.py:ro
   plugin-dev:
-    image: markdown-quiz-demo-plugin-dev:1.3.9
+    image: markdown-quiz-demo-plugin-dev:1.4.0
     build:
       context: .
       dockerfile: deployment/Dockerfile.demo

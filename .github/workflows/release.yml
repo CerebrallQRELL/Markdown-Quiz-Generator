@@ -6,10 +6,11 @@ on:
 permissions:
   contents: read
 jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
   build:
+    needs: tests
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -21,8 +22,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Python tests
-        run: python -m unittest discover -s tests -v
       - name: Install plugin build dependencies
         working-directory: obsidian_plugin
         run: pnpm install --frozen-lockfile
@@ -32,17 +31,66 @@ jobs:
           pnpm build
           pnpm test
       - name: Package downloads
-        run: python scripts/package_release.py
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            python -c "import json, os; assert os.environ['GITHUB_REF_NAME'] == 'm4' or json.load(open('obsidian_plugin/manifest.json'))['version'] == os.environ['GITHUB_REF_NAME'], 'Tag must match manifest version'"
+          fi
+          python scripts/package_release.py
       - uses: actions/upload-artifact@v4
         with:
           name: markdown-quiz-downloads
           path: |
             dist/*.zip
             plugin/markdown-quiz-generator/*
-      - name: Publish tagged GitHub release
-        if: startsWith(github.ref, 'refs/tags/')
+  publish-images:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and publish the backend and runner
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python -c "import json, os; assert os.environ['GITHUB_REF_NAME'] == 'm4' or json.load(open('obsidian_plugin/manifest.json'))['version'] == os.environ['GITHUB_REF_NAME'], 'Tag must match manifest version'"
-          gh release create "$GITHUB_REF_NAME" dist/*.zip plugin/markdown-quiz-generator/main.js plugin/markdown-quiz-generator/manifest.json plugin/markdown-quiz-generator/styles.css --generate-notes
+          set -euo pipefail
+          prefix="ghcr.io/${GITHUB_REPOSITORY,,}"
+          tags=("sha-$GITHUB_SHA")
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            tags+=("$GITHUB_REF_NAME")
+            if [[ "$GITHUB_REF_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              tags+=(latest)
+            fi
+          fi
+          for service in backend runner; do
+            docker build --file deployment/Dockerfile --target "$service" \
+              --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              --tag "$prefix-$service:${tags[0]}" .
+          done
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          for tag in "${tags[@]}"; do
+            for service in backend runner; do
+              image="$prefix-$service"
+              if [[ "$tag" != "${tags[0]}" ]]; then
+                docker tag "$image:${tags[0]}" "$image:$tag"
+              fi
+              docker push "$image:$tag"
+            done
+          done
+  release:
+    needs: publish-images
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: markdown-quiz-downloads
+      - name: Publish tagged GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.zip plugin/markdown-quiz-generator/main.js plugin/markdown-quiz-generator/manifest.json plugin/markdown-quiz-generator/styles.css plugin/markdown-quiz-generator/supervisor.cjs --repo "$GITHUB_REPOSITORY" --generate-notes

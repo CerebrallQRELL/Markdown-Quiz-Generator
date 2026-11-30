@@ -1,0 +1,34 @@
+# Apply after docker-compose.yml from a source checkout.
+services:
+  backend:
+    image: markdown-quiz-backend:dev
+    pull_policy: build
+    build:
+      context: .
+      dockerfile: deployment/Dockerfile
+      target: backend
+    labels:
+      org.markdown-quiz.desktop: "${QUIZ_DESKTOP_CONTROL:-false}"
+
+  runner:
+    image: markdown-quiz-runner:dev
+    pull_policy: build
+    build:
+      context: .
+      dockerfile: deployment/Dockerfile
+      target: runner
+
+  ollama:
+    extends:
+      file: deployment/compose.ollama-hardware.yaml
+      service: ${OLLAMA_HARDWARE:-cpu}
+
+  tests:
+    profiles: [test]
+    build:
+      context: .
+      dockerfile: deployment/Dockerfile.tests
+    environment:
+      RUN_DOCKER_TESTS: "1"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock

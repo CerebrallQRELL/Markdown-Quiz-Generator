@@ -1,88 +1,96 @@
-"""Start a real API process and verify a saved quiz survives a restart."""
+"""Exercise the Docker image on an ephemeral loopback port with private test data."""
 import json
-import os
 from pathlib import Path
 import secrets
 import socket
+import ssl
 import subprocess
-import sys
 from tempfile import TemporaryDirectory
 import time
-from urllib.error import HTTPError
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def docker(*args):
+    return subprocess.check_output(['docker', *args], cwd=ROOT, text=True, timeout=180).strip()
+
+
 def main():
-    with TemporaryDirectory(prefix='quiz-smoke-') as temporary:
-        token = secrets.token_hex(32)
-        env = dict(os.environ, QUIZ_API_TOKEN=token, DATA_PATH=temporary)
-        with socket.socket() as listener:
-            listener.bind(('127.0.0.1', 0))
-            port = listener.getsockname()[1]
-        base = f'http://127.0.0.1:{port}'
-        opener = build_opener(ProxyHandler({}))
-        identity = ''
-
-        def launch():
-            return subprocess.Popen([sys.executable, '-m', 'quiz_backend.api', '--managed', '--port', str(port)],
-                cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                **({'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {}))
-
-        def call(path, data=None, auth=token):
-            request = Request(base + path, data=None if data is None else json.dumps(data).encode(),
-                headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + auth,
-                         'X-Quiz-Vault': identity})
-            with opener.open(request, timeout=5) as response:
-                return json.load(response)
-
-        def connect(process):
-            for _ in range(100):
-                if process.poll() is not None:
-                    raise RuntimeError('Smoke-test backend exited before becoming ready.')
+    name = 'markdown-quiz-test-' + secrets.token_hex(6)
+    image = 'markdown-quiz-refactor-check'
+    docker('build', '-q', '-f', 'deployment/Dockerfile', '--target', 'backend', '-t', image, '.')
+    container_test = Path('/.dockerenv').exists()
+    network = ['--network', 'container:' + socket.gethostname()] if container_test else ['-p', '127.0.0.1::8765']
+    docker('run', '-d', '--name', name, '-e', 'DATA_PATH=/data', *network, image)
+    def address():
+        host = '127.0.0.1:8765' if container_test else docker('port', name, '8765/tcp')
+        return 'https://' + host + '/api/v1'
+    try:
+        base = address()
+        def wait_code():
+            for _ in range(120):
+                lines = docker('logs', name).splitlines()
+                codes = [line.split()[-1] for line in lines if line.startswith('Pairing code')]
+                if codes:
+                    return codes[-1]
+                time.sleep(0.25)
+            raise RuntimeError('Container did not initialize TLS')
+        code = wait_code()
+        with TemporaryDirectory() as temp:
+            ca = Path(temp) / 'ca.crt'
+            docker('cp', name + ':/certs/ca.crt', str(ca))
+            context = ssl.create_default_context(cafile=str(ca))
+        token = ''
+        vault = ''
+        def call(route, body=None):
+            req = Request(base + route, data=None if body is None else json.dumps(body).encode(),
+                          headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token,
+                                   'X-Quiz-Vault': vault})
+            with urlopen(req, context=context, timeout=5) as reply:
+                return json.load(reply)
+        def check_status(status, route, body=None):
+            try:
+                call(route, body)
+            except HTTPError as error:
+                assert error.code == status, error.code
+            else:
+                raise AssertionError(f'Expected HTTP {status} for {route}')
+        def ready():
+            for _ in range(60):
                 try:
-                    return call('/vault/connect', {'vault_key': 'smoke-vault'})['vault_id']
-                except OSError:
-                    time.sleep(.1)
-            raise RuntimeError('Smoke-test backend startup timed out.')
-
-        process = launch()
+                    if call('/ready')['ready']:
+                        return
+                except (URLError, OSError):
+                    time.sleep(.25)
+            raise RuntimeError('Backend did not become ready')
+        ready()
         try:
-            identity = connect(process)
-            try:
-                call('/stats', auth='')
-                raise AssertionError('Unauthenticated request succeeded.')
-            except HTTPError as error:
-                assert error.code == 401
-            try:
-                call('/sync/file', {'source_file': '../escape.md', 'content': 'bad'})
-                raise AssertionError('Path traversal succeeded.')
-            except HTTPError as error:
-                assert error.code == 400
-            terms = {'Alpha': 'A', 'Beta': 'B', 'Gamma': 'C', 'Delta': 'D'}
-            content = '#quiz\n' + '\n'.join(f'{term}:: {definition}' for definition, term in terms.items())
-            call('/sync/file', {'source_file': 'lesson.md', 'content': content})
-            session = call('/quiz/start', {'quiz_type': 'multiple-choice', 'direction': 'reverse', 'length': 1})
-            question = session['question']
-            correct = terms[question['prompt'].split('\n')[-1]]
-            answer = next(a for a in question['answers'] if a['text'] == correct)
-            answered = call('/quiz/answer', {'session_id': session['session_id'],
-                'question_id': question['question_id'], 'request_id': 'smoke-answer', 'answer_id': answer['id']})
-            assert answered['result']['correct']
-            process.terminate()
-            process.wait(timeout=10)
-            process = launch()
-            identity = connect(process)
-            resumed = call('/quiz/resume', {'session_id': session['session_id']})
-            assert resumed['question'] == answered['question']
-            assert call('/stats')['correct'] == 1
-            completed = call('/quiz/next', {'session_id': session['session_id']})
-            assert completed['complete']
-            print('PASS: real HTTP startup, 401/400 errors, upload, quiz, answer, JSON persistence, restart/resume.')
-        finally:
-            process.terminate()
-            process.wait(timeout=10)
+            urlopen(base + '/ready', timeout=5)
+        except URLError as error:
+            assert isinstance(error.reason, ssl.SSLCertVerificationError)
+        else:
+            raise AssertionError('Untrusted CA was accepted')
+        check_status(401, '/health')
+        token = call('/auth/pair', {'code': code})['credential']
+        check_status(403, '/auth/pair', {'code': code})
+        vault = call('/vault/connect', {'vault_key': name})['vault_id']
+        call('/sync/file', {'source_file': 'lesson.md', 'content': '#quiz\nA:: One\nB:: Two\nC:: Three\nD:: Four'})
+        state = call('/quiz/start', {'direction': 'reverse', 'quiz_type': 'multiple-choice', 'length': 1})
+        assert len(state['question']['answers']) == 4
+        token = call('/auth/renew', {})['credential']
+        docker('restart', name)
+        base = address()
+        ready()
+        check_status(409, '/tags')
+        assert vault == call('/vault/connect', {'vault_key': name})['vault_id']
+        assert call('/quiz/resume', {'session_id': state['session_id']})['question'] == state['question']
+        call('/auth/revoke', {})
+        check_status(401, '/tags')
+        print('Passed Docker HTTPS, pairing, revocation, vault sync and persisted session recovery.')
+    finally:
+        docker('rm', '-f', '-v', name)
 
 
 if __name__ == '__main__':

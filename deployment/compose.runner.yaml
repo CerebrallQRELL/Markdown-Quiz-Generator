@@ -1,0 +1,38 @@
+services:
+  runner:
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile
+      target: runner
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      QUIZ_RUNNER_SOCKET: /run/quiz-runner/runner.sock
+      QUIZ_RUNNER_TOKEN_FILE: /run/quiz-runner/token
+      QUIZ_RUNNER_REGISTRY: /runner-state/images.json
+      SANDBOX_IMAGE: ${SANDBOX_IMAGE:-python:3.13-alpine}
+      SANDBOX_TIMEOUT: ${SANDBOX_TIMEOUT:-5}
+      SANDBOX_MEMORY: ${SANDBOX_MEMORY:-128m}
+      SANDBOX_CPUS: ${SANDBOX_CPUS:-0.5}
+      DOCKER_CONFIG: /tmp/docker
+    tmpfs:
+      - /tmp
+    volumes:
+      # Only the execution service gets Docker authority and writable runner state.
+      - /var/run/docker.sock:/var/run/docker.sock
+      - runner-channel:/run/quiz-runner
+      - runner-state:/runner-state
+    healthcheck:
+      test: [CMD, python, -c, "import os; from quiz_backend.services.runner_transport import runner_request; assert runner_request('health', image=os.environ['SANDBOX_IMAGE'])['available']"]
+      interval: 10s
+      timeout: 15s
+      retries: 6
+      # The first image pull has a separate startup deadline in the runner.
+      start_period: 11m
+
+volumes:
+  runner-channel:
+  runner-state:

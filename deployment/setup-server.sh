@@ -1,8 +1,11 @@
 #!/bin/sh
 set -eu
+# Run Compose from the directory containing the deployment bundle.
 cd "$(dirname "$0")/.."
+# Check that Docker is available before attempting setup.
 command -v docker >/dev/null || { echo 'Install Docker with its Compose plugin first.'; exit 1; }
-docker compose up -d --build --force-recreate
-echo 'HTTPS backend: https://127.0.0.1:8765. The first model download may take a while.'
-echo 'Show token from the project root: docker compose exec backend cat /certs/token'
-echo 'See DEPLOYMENT.md for Obsidian setup and verified HTTPS with cloudflared.'
+# Fetch and start the released server images.
+docker compose pull
+docker compose up -d --no-build
+# Print the HTTPS address for the plugin.
+echo 'Read the HTTPS address, certificate fingerprint and pairing code with docker compose logs backend.'

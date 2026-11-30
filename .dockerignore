@@ -1,5 +1,5 @@
 *
-!Dockerfile
+!.dockerignore
 !main.py
 !quiz_backend/
 !quiz_backend/**/
@@ -14,6 +14,12 @@
 !scripts/*.py
 !tests/
 !tests/*.py
+!docs/
+!docs/ARCHITECTURE.md
+!docs/DEMO.md
+!docs/OBSIDIAN_SETUP.md
+!vault/
+!vault/example.md
 !pyproject.toml
 !requirements-dev.txt
 !obsidian_plugin/
@@ -22,9 +28,11 @@
 !obsidian_plugin/src/**/*.ts
 !obsidian_plugin/tests/
 !obsidian_plugin/tests/*.ts
+!obsidian_plugin/tests/*.cjs
 !obsidian_plugin/tests/*.mjs
 !obsidian_plugin/*.json
 !obsidian_plugin/*.yaml
+!obsidian_plugin/*.cjs
 !obsidian_plugin/*.mjs
 !obsidian_plugin/*.css
 !obsidian_plugin/main.js
