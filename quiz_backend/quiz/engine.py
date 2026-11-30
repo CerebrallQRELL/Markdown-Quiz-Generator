@@ -27,6 +27,7 @@ from . import questions
 # Use catalog_selection, eligible, filter_questions, QuizFilters, tag_index from selection.
 from .selection import catalog_selection, eligible, filter_questions, QuizFilters, tag_index
 # Use build_question from term_quiz.
+from ..notes.storage import DISTRACTOR_FORMAT
 from .term_quiz import build_question, validate_wrong_answers
 # Use record_answer, priority from spaced_repetition.
 from .spaced_repetition import record_answer, priority
@@ -321,7 +322,7 @@ class QuizEngine:
             session['preparation_error'] = str(exc)
 
     # Prepare question.
-    def _prepare_question(self, session, *, previous_code=None):
+    def _prepare_question(self, session, *, previous_code=None, previous_mc=None):
         # Call apply_session_model with session.
         self.apply_session_model(session)
         # Repeat while the values of session, len.
@@ -350,8 +351,15 @@ class QuizEngine:
             # Take this branch when kind == 'multiple-choice'.
             if kind == 'multiple-choice':
                 # Use build_question(â€¦) to obtain data.
-                data = build_question(row, eligible(self.backend), self.backend.settings,
-                                      session['filters'].get('direction', 'random'), cache=self.backend.terms)  # Supply cache.
+                direction = session['filters'].get('direction', 'random')
+                previous_choices = ()
+                if previous_mc:
+                    direction = previous_mc['direction']
+                    previous_choices = previous_mc['choices']
+                    if direction == 'forward':
+                        self.backend.regenerate_term(row, exclude=previous_choices)
+                data = build_question(row, eligible(self.backend), self.backend.settings, direction,
+                                      cache=self.backend.terms, previous_choices=previous_choices)
                 # Call self.backend.save with 'term'.
                 self.backend.save('term')
                 # Collect answers from data['choices'].
@@ -359,7 +367,8 @@ class QuizEngine:
                 # Set correct_id from answers[data['correct_index']]['id'].
                 correct_id = answers[data['correct_index']]['id']
                 # Call data.update().
-                data.update(answers=answers, correct_answer_id=correct_id, explanation=row['definition'])
+                data.update(answers=answers, correct_answer_id=correct_id, explanation=row['definition'],
+                            distractor_format=DISTRACTOR_FORMAT)
                 # Set fingerprint from row['definition_hash'].
                 fingerprint = row['definition_hash']
             else:  # Use the alternative path when the preceding condition does not apply.
@@ -500,7 +509,8 @@ class QuizEngine:
             return
         # Use self.rescan_source(question['source_file']) to obtain readable.
         readable = self.rescan_source(question['source_file'])
-        invalid_choices = False
+        invalid_choices = (question['type'] == 'multiple-choice' and not question['completed']
+                           and not question['attempts'] and question.get('distractor_format') != DISTRACTOR_FORMAT)
         if not question['completed'] and question.get('direction') == 'forward':
             try:
                 validate_wrong_answers(
@@ -547,7 +557,7 @@ class QuizEngine:
         # Take this branch when question.
         if question:
             # Prepare hidden for this operation.
-            hidden = {'solutions', 'generated_code', 'correct_answer_id', 'correct_index', 'fingerprint', 'started',
+            hidden = {'distractor_format', 'solutions', 'generated_code', 'correct_answer_id', 'correct_index', 'fingerprint', 'started',
                       'explanation', 'test_cases', 'changed_values', 'sandbox_image', 'sandbox_limits', 'terminal_job', 'terminal_stdin', 'terminal_output', 'terminal_answers'}  # Complete the inputs for hidden.
             # Collect public from question.items().
             public = {k: deepcopy(v) for k, v in question.items() if k not in hidden}
@@ -910,7 +920,7 @@ class QuizEngine:
             # Report Value Error.
             raise ValueError('Start over to regenerate an attempted question.')
         # Use self.current_question(session) to obtain (_, row).
-        _, row = self.current_question(session)
+        self.current_question(session)
         # Read each key from ('provider', 'api_url', 'api_model').
         for key in ('provider', 'api_url', 'api_model'):
             # Take this branch when key in data.
@@ -936,8 +946,8 @@ class QuizEngine:
         self.apply_session_model(session)
         # Take this branch when question['type'] == 'multiple-choice'.
         if question['type'] == 'multiple-choice':
-            # Call self.backend.regenerate_term with row.
-            self.backend.regenerate_term(row)
+            self._prepare_question(session, previous_mc=question)
+            return
         # Call prepare_question with session.
         self.prepare_question(session, previous_code=question.get('generated_code'))
 

@@ -12,6 +12,9 @@ from zipfile import ZipFile, ZIP_DEFLATED
 ROOT = Path(__file__).resolve().parents[1]
 # Prepare DEMO_NOTES for this operation.
 DEMO_NOTES = (
+    'deployment/demo-notes/Chemistry.md',
+    'deployment/demo-notes/Membranes.md',
+    'deployment/demo-notes/Python Input.md',
     'deployment/demo-notes/Biology.md',  # Complete the inputs for DEMO_NOTES.
     'deployment/demo-notes/Python Basics.md',  # Complete the inputs for DEMO_NOTES.
 )

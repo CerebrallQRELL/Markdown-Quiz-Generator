@@ -87,7 +87,7 @@ const context = await esbuild.context({
   // Supply bundle for the enclosing object.
   bundle: true,
   // Supply external for the enclosing object.
-  external: ['node:child_process', 'node:path', 'obsidian', '@codemirror/state', '@codemirror/view'],
+  external: ['node:*', 'obsidian', '@codemirror/state', '@codemirror/view'],
   // Supply node paths for the enclosing object.
   nodePaths: [path.join(dependencies, 'node_modules')],
   // Supply format for the enclosing object.

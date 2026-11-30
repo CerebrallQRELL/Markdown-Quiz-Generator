@@ -80,7 +80,7 @@ class PackagingTests(unittest.TestCase):
                 'deployment/.env.backup': 'QUIZ_API_TOKEN=private-test-value',  # Supply deployment/.env.backup.
                 'deployment/certs/ca.key': 'private-test-key',  # Supply deployment/certs/ca.key.
                 'deployment/local-token.txt': 'private-test-value',  # Supply deployment/local-token.txt.
-                'LICENSE': '', 'README.md': '', '.gitignore': '',  # Supply LICENSE, README.md, .gitignore.
+                'docker-compose.truenas-gui.yml': '', 'LICENSE': '', 'README.md': '', '.gitignore': '',  # Supply LICENSE, README.md, .gitignore.
                 'docs/OBSIDIAN_SETUP.md': '', 'docs/ARCHITECTURE.md': '',  # Supply docs/OBSIDIAN_SETUP.md, docs/ARCHITECTURE.md.
                 'docs/DEMO.md': '', 'docs/personal-notes.md': 'private-test-value',  # Supply docs/DEMO.md, docs/personal-notes.md.
                 'vault/example.md': '#quiz',  # Supply vault/example.md.
@@ -164,7 +164,7 @@ class PackagingTests(unittest.TestCase):
                 # Call assertIn with 'docker-compose.yml'.
                 self.assertIn('docker-compose.yml', archive.namelist())
                 self.assertEqual(set(archive.namelist()), {
-                    'docker-compose.yml', '.env.example', 'deployment/DEPLOYMENT.md',
+                    'docker-compose.yml', 'docker-compose.truenas-gui.yml', '.env.example', 'deployment/DEPLOYMENT.md',
                     'deployment/setup-server.sh', 'LICENSE',
                 })
 

@@ -680,6 +680,16 @@ sidebar.state = {...sessionState, quiz_type: 'multiple-choice', question: mc};
 assert.equal(view.contentEl.querySelector('.mq-status')?.nextElementSibling?.querySelector('summary')?.textContent, 'Server, sandbox & Ollama');
 assert.equal(view.contentEl.lastElementChild?.querySelector('button')?.textContent, 'Rescan vault');
 
+sidebar.error = 'Connection settings changed. Retry on the current backend.';
+fake.api.quiz = async (action: string, body: any) => {
+  assert.equal(action, 'resume');
+  assert.equal(body.session_id, sidebar.state.session_id);
+  return sidebar.state;
+};
+await view.refresh();
+assert.equal(sidebar.error, '');
+assert.equal(sidebar.state.question.question_id, 'mc1');
+
 // Call assert.ok with view.contentEl.querySelector(…).
 assert.ok(!view.contentEl.querySelector('.mq-generation-settings [aria-label="Multiple Choice model"]'), 'Attempted questions omit model settings');
 // Call assert.ok with ![...view.contentEl.querySelectorAll('button')].some(b => b.text….
@@ -762,7 +772,9 @@ const client = new QuizClient(() => ({username: 'quiz', backendUrl: 'https://127
   () => 'client-credential', () => 'C:/My Obsidian Vault');
 
 // Wait for Promise.all with [client.tags(), client.tags()].
-await Promise.all([client.tags(), client.tags()]);
+const pendingTags = client.tags();
+client.setEnabled(true);
+await Promise.all([pendingTags, client.tags()]);
 
 // Call assert.equal with requests.filter(r => r.url.endsWith('/vault/connect')).length.
 assert.equal(requests.filter(r => r.url.endsWith('/vault/connect')).length, 1);

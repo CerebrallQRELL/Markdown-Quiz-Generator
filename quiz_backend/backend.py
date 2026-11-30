@@ -133,10 +133,10 @@ class QuizBackend:
         # Return self.rescan([new_path], regenerate_changed=False).
         return self.rescan([new_path], regenerate_changed=False)
 
-    def regenerate_term(self, record):
+    def regenerate_term(self, record, *, exclude=()):
         """Replace the wrong choices on record using the configured model, then save the term collection."""
         # Call generate_wrong_answers with record.
-        generate_wrong_answers(record, self.settings)
+        generate_wrong_answers(record, self.settings, exclude=exclude)
         # Call save with 'term'.
         self.save('term')
 

@@ -143,7 +143,8 @@ export class QuizView extends ItemView {
       // Wait for this.plugin.ensureInitialized.
       await this.plugin.ensureInitialized();
       // Wait for this.controller.restore.
-      await this.controller.restore();
+      if (this.controller.state && this.controller.error) await this.controller.perform('resume');
+      else await this.controller.restore();
       // Wait for Promise.all with [this.updateCount(), this.updateGenerationStatus()].
       await Promise.all([this.updateCount(), this.updateGenerationStatus()]);
     } catch (error) { this.error = errorMessage(error); this.health = null; }

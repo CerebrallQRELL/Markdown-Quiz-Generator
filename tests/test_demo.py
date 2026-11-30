@@ -33,6 +33,9 @@ class DemoTests(unittest.TestCase):
             'obsidian_plugin/tsconfig.json': '{}', 'obsidian_plugin/src/main.ts': '// source',  # Supply obsidian_plugin/tsconfig.json, obsidian_plugin/src/main.ts.
             'deployment/demo-notes/Python Basics.md': '#quiz\nLoop:: Repeats code.',  # Supply deployment/demo-notes/Python Basics.md.
             'deployment/demo-notes/Biology.md': '#quiz\nCell:: A unit of life.',  # Supply deployment/demo-notes/Biology.md.
+            'deployment/demo-notes/Chemistry.md': '# Chemistry',
+            'deployment/demo-notes/Membranes.md': '# Membranes',
+            'deployment/demo-notes/Python Input.md': '# Python Input',
             'deployment/demo-notes/Personal.md': 'private-test-value',  # Supply deployment/demo-notes/Personal.md.
             'quiz_backend/__init__.py': '',  # Supply quiz_backend/__init__.py.
             'docker-compose.demo.yml': 'name: markdown-quiz-demo',  # Supply docker-compose.demo.yml.
@@ -91,7 +94,8 @@ class DemoTests(unittest.TestCase):
                 # Call assertIn with 'markdown-quiz-demo-1.3.9/deployment/compose.ollama.yaml'.
                 self.assertIn('markdown-quiz-demo-1.3.9/deployment/compose.ollama.yaml', names)
                 # Call assertTrue with any((name.endswith('/Python Basics.md') for name in names)).
-                self.assertTrue(any(name.endswith('/Python Basics.md') for name in names))
+                for note in ('Python Basics.md', 'Chemistry.md', 'Membranes.md', 'Python Input.md'):
+                    self.assertIn('markdown-quiz-demo-1.3.9/deployment/demo-notes/' + note, names)
                 # Call assertFalse with any((name.endswith('/Personal.md') for name in names)).
                 self.assertFalse(any(name.endswith('/Personal.md') for name in names))
                 # Call assertFalse with any(…).

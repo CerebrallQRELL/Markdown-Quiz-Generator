@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from quiz_backend.migrate import import_vault
 
@@ -24,6 +25,19 @@ class LegacyStudyMigration(unittest.TestCase):
                 import_vault(source, root / 'new', 'key')
             self.assertEqual((source / 'terms.json').read_bytes(), records)
 
+    def test_old_tag_based_distractors_expire_without_losing_progress(self):
+        from quiz_backend.notes.parser import parse_markdown
+        from quiz_backend.notes.storage import load_records, sync_terms
+
+        with TemporaryDirectory() as directory:
+            row, = sync_terms([], parse_markdown('Loop:: Repeats a block.', 'notes.md')[0])
+            row.pop('distractor_format')
+            row.update(mastery=4, wrong_answers=['old A', 'old B', 'old C'])
+            (Path(directory) / 'terms.json').write_text(json.dumps([row]))
+            restored, = load_records(directory, 'term')
+            self.assertEqual(restored['wrong_answers'], [])
+            self.assertEqual(restored['mastery'], 4)
+
     def test_first_upload_reuses_old_question_identity_and_schedule(self):
         from quiz_backend.api import QuizAPI
         from quiz_backend.backend import QuizBackend
@@ -38,7 +52,8 @@ class LegacyStudyMigration(unittest.TestCase):
             legacy = QuizBackend(Settings(vault_path=str(notes), data_path=str(root / 'legacy')))
             legacy.rescan(regenerate_changed=False)
             original = legacy.terms[0]
-            question = legacy.term_question(original, 'reverse')
+            with patch('quiz_backend.quiz.term_quiz.request_json', return_value={'wrong_answers': ['X', 'Y', 'Z']}):
+                question = legacy.term_question(original, 'reverse')
             legacy.answer_term(question, question['correct_index'])
             import_vault(root / 'legacy', root / 'study', 'saved-key')
             service = QuizAPI(QuizBackend(Settings(vault_path=str(notes), data_path=str(root / 'study'))))

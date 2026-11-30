@@ -296,13 +296,9 @@ class RegenerationQueue:
                         # Leave this loop.
                         break
                     # The generator gets study fields only. Progress may change before it finishes.
-                    keys = (
+                    keys = ("source_id", "term", "definition") if kind == "term" else (
                         "source_id",  # Complete the inputs for keys.
-                        "term",  # Complete the inputs for keys.
-                        "definition",  # Complete the inputs for keys.
-                        "definition_hash",  # Complete the inputs for keys.
                         "tags",  # Complete the inputs for keys.
-                        "wrong_answers",  # Complete the inputs for keys.
                         "original_code",  # Complete the inputs for keys.
                         "code_hash",  # Complete the inputs for keys.
                         "generation_hash",  # Complete the inputs for keys.

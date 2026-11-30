@@ -370,7 +370,7 @@ class EngineTests(unittest.TestCase):
         # Prepare observed for this operation.
         observed = []
         # Keep patch.object(…) active for this block.
-        with patch.object(self.backend, 'regenerate_term', side_effect=lambda row: observed.append(self.backend.settings.ollama_model)):
+        with patch.object(self.backend, 'regenerate_term', side_effect=lambda row, **kwargs: observed.append(self.backend.settings.ollama_model)):
             # Call self.engine.operate with 'regenerate'.
             self.engine.operate('regenerate', dict(session_id=mc['session_id'], model='new-mc-model'))
         # Verify observed matches ['new-mc-model'].

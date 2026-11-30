@@ -117,7 +117,7 @@ def package():
     # Collect deployment_files from deployment_files.
     deployment_files = [path for path in deployment_files if path.is_file()]
     # Collect docker_files from the supplied literal.
-    server_files = [ROOT / name for name in ('docker-compose.yml', '.env.example',
+    server_files = [ROOT / name for name in ('docker-compose.yml', 'docker-compose.truenas-gui.yml', '.env.example',
                                             'deployment/DEPLOYMENT.md', 'deployment/setup-server.sh', 'LICENSE')]
     docker_files = [ROOT / name for name in ('docker-compose.yml', 'docker-compose.dev.yml', '.env.example',
                                             'requirements-dev.txt', 'pyproject.toml')]

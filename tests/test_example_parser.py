@@ -135,7 +135,7 @@ def test_example_parser():
         dict(defaults, source_id=fingerprint(f"example.md:{term.lower()}"),  # Supply source_id.
              source_line=line, term=term, definition=definition, tags=[tag, "Notes"],  # Supply source_line, term, definition, tags.
              term_hash=fingerprint(term.lower()), definition_hash=fingerprint(definition.lower()),  # Supply term_hash, definition_hash.
-             wrong_answers=[])  # Supply wrong_answers.
+             wrong_answers=[], distractor_format="pair-v1")  # Supply wrong_answers.
         for line, term, definition, tag in definitions  # Complete the inputs for terms.
     ]
     # Set code to the supplied text.

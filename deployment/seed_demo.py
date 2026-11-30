@@ -57,12 +57,6 @@ def seed(config=Path('/config'), source=Path('/seed')):
         # Read the environment override for model.
         model = os.getenv('OLLAMA_MODEL', 'qwen2.5-coder:7b')
         # Read each note from (source / 'notes').glob('*.md').
-        for note in (source / 'notes').glob('*.md'):
-            # Take this branch when not (vault / note.name).exists().
-            if not (vault / note.name).exists():
-                # Call shutil.copy2 with note.
-                shutil.copy2(note, vault / note.name)
-        # Call initial_json with obsidian / 'community-plugins.json'.
         initial_json(obsidian / 'community-plugins.json', [PLUGIN])
         # Call initial_json with obsidian / 'core-plugins.json'.
         initial_json(obsidian / 'core-plugins.json', ['file-explorer', 'switcher', 'command-palette', 'editor-status'])
@@ -94,7 +88,20 @@ def seed(config=Path('/config'), source=Path('/seed')):
             'vaults': {identity: {'path': str(vault), 'ts': int(time.time() * 1000), 'open': True}},  # Supply vaults, path, ts, open.
         })
         # Call initial_json with marker.
-        initial_json(marker, {'test_data_only': True, 'plugin': PLUGIN})
+    # Older volumes already received the two original notes. Install new samples
+    # once while respecting any edits, name collisions, or deliberate deletions.
+    profile = json.loads(marker.read_text(encoding='utf-8')) if marker.exists() else {}
+    installed = set(profile.get('sample_notes', ['Biology.md', 'Python Basics.md'] if profile else []))
+    for note in sorted((source / 'notes').glob('*.md')):
+        if note.name not in installed:
+            if not (vault / note.name).exists():
+                shutil.copy2(note, vault / note.name)
+            installed.add(note.name)
+    if sorted(installed) != profile.get('sample_notes'):
+        profile.update(test_data_only=True, plugin=PLUGIN, sample_notes=sorted(installed))
+        pending = marker.with_suffix('.tmp')
+        pending.write_text(json.dumps(profile, indent=2), encoding='utf-8')
+        pending.replace(marker)
     # Deliberately do not seed trust decisions, accounts, local storage, or keys.
     if os.name != 'nt' and os.geteuid() == 0:
         # Read each path from [config, *config.rglob('*')].

@@ -5,6 +5,7 @@ from copy import deepcopy
 from pathlib import Path
 # Load random.
 import random
+import json
 # Use TemporaryDirectory from tempfile.
 from tempfile import TemporaryDirectory
 # Load unittest.
@@ -30,6 +31,28 @@ from quiz_backend.quiz.term_quiz import build_question, filter_tags, generate_wr
 
 # Define Term Tests.
 class TermTests(unittest.TestCase):
+    def test_forward_regeneration_retries_reordered_choices_before_caching(self):
+        row = self.rows[0]
+        row['wrong_answers'] = ['Alpha', 'Beta', 'Gamma']
+        request = Mock(side_effect=[{'wrong_answers': ['Gamma.', '**BETA**', 'Alpha']},
+                                    {'wrong_answers': ['Delta', 'Epsilon', 'Zeta']}])
+        answers = generate_wrong_answers(row, self.settings, request, exclude=row['wrong_answers'])
+        self.assertEqual(answers, ['Delta', 'Epsilon', 'Zeta'])
+        self.assertEqual(row['wrong_answers'], answers)
+        self.assertEqual(request.call_count, 2)
+
+    def test_reverse_regeneration_in_small_vault_preserves_forward_cache(self):
+        row = self.rows[0]
+        row['wrong_answers'] = ['Cached A', 'Cached B', 'Cached C']
+        request = Mock(return_value={'wrong_answers': ['Five', 'Six', 'Seven']})
+        original = build_question(row, self.rows, self.settings, 'reverse',
+                                  request=Mock(return_value={'wrong_answers': ['A', 'B', 'C']}))
+        fresh = build_question(row, self.rows, self.settings, 'reverse', request=request,
+                               previous_choices=original['choices'])
+        self.assertEqual(set(original['choices']) & set(fresh['choices']), {'One'})
+        self.assertEqual(fresh['choices'][fresh['correct_index']], 'One')
+        self.assertEqual(row['wrong_answers'], ['Cached A', 'Cached B', 'Cached C'])
+
     # Prepare isolated state for each test.
     def setUp(self):
         # Use Settings() to obtain settings.
@@ -49,7 +72,7 @@ class TermTests(unittest.TestCase):
         self.assertEqual(filter_tags(self.rows, ['Other']), [])
 
     # Verify that cache and reverse no llm.
-    def test_cache_and_reverse_no_llm(self):
+    def test_forward_cache_and_separate_reverse_generation(self):
         # Create a test double for request.
         request = Mock(return_value={'wrong_answers': ['a', 'b', 'c']})
         # Set record from self.rows[0].
@@ -61,7 +84,7 @@ class TermTests(unittest.TestCase):
         # Use build_question(…) to obtain question.
         question = build_question(record, self.rows, self.settings, 'reverse', rng=random.Random(1), request=request)
         # Verify request.call_count matches 1.
-        self.assertEqual(request.call_count, 1)
+        self.assertEqual(request.call_count, 2)
         # Verify question['choices'][question['correct_index']] matches 'One'.
         self.assertEqual(question['choices'][question['correct_index']], 'One')
         # Verify len(set(question['choices'])) matches 4.
@@ -89,12 +112,22 @@ class TermTests(unittest.TestCase):
         # Verify request.call_count matches 3.
         self.assertEqual(request.call_count, 3)
 
-    # Verify that insufficient reverse terms.
-    def test_insufficient_reverse_terms(self):
-        # Keep self.assertRaisesRegex(ValueError, 'three other') active for this block.
-        with self.assertRaisesRegex(ValueError, 'three other'):
-            # Call build_question with self.rows[0].
-            build_question(self.rows[0], self.rows[:1], self.settings, 'reverse')
+    def test_only_pair_is_sent_in_both_directions_and_on_retries(self):
+        row = dict(self.rows[0], tags=['PrivateTag'], source_file='PrivateNote.md')
+        for direction in ('reverse', 'forward'):
+            with self.subTest(direction=direction):
+                used = ['Old A', 'Old B', 'Old C']
+                new = ['New A', 'New B', 'New C']
+                request = Mock(side_effect=[{'wrong_answers': used}, {'wrong_answers': new}])
+                result = generate_wrong_answers(row, self.settings, request, exclude=used,
+                                                reverse=direction == 'reverse')
+                self.assertEqual(result, new)
+                first, retry = request.call_args_list
+                self.assertEqual(first, retry)
+                instructions, material = first.args[1].split('\n', 1)
+                self.assertEqual(json.loads(material), {'term': 'One', 'definition': 'First'})
+                for extra in ['PrivateTag', 'PrivateNote.md', *used, *new]:
+                    self.assertNotIn(extra, instructions)
 
     def test_retries_structured_strings_before_caching_choices(self):
         malformed = r'{\"One\": {\"definition\": \"Wrong\"}}'
@@ -107,7 +140,7 @@ class TermTests(unittest.TestCase):
         row = self.rows[0]
         self.assertEqual(generate_wrong_answers(row, self.settings, request), valid)
         self.assertEqual(row["wrong_answers"], valid)
-        self.assertIn("one plain-text definition", request.call_args.args[1])
+        self.assertEqual(request.call_args_list[0], request.call_args_list[-1])
 
 
 # Define Code Tests.

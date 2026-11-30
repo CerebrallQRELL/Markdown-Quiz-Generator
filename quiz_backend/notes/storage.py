@@ -20,6 +20,7 @@ from typing import TypedDict
 
 # Use logging.getLogger(__name__) to obtain log.
 log = logging.getLogger(__name__)
+DISTRACTOR_FORMAT = "pair-v1"
 
 
 class ProgressRecord(TypedDict):
@@ -180,6 +181,9 @@ def load_records(data_path, kind):
                 for key in ('generated_code', 'blank_code', 'answer', 'expected_output', 'difficulty')):
             # Report Value Error.
             raise ValueError('Saved code quiz is incomplete. Repair the JSON data before retrying.')
+        if kind == 'term' and row.get('distractor_format') != DISTRACTOR_FORMAT:
+            row.update(wrong_answers=[], distractor_format=DISTRACTOR_FORMAT)
+            row.pop('generation_failed_version', None)
     # Return records.
     return records
 
@@ -211,7 +215,7 @@ def sync_records(existing, parsed, *, kind="term", scanned_files=None, failed_fi
         # Take this branch when row is None.
         if row is None:
             # Choose row based on kind == 'term'.
-            row = {**progress_fields(), "wrong_answers": []} if kind == "term" else {
+            row = {**progress_fields(), "wrong_answers": [], "distractor_format": DISTRACTOR_FORMAT} if kind == "term" else {
                 **progress_fields(), "previous_generation_hashes": []}  # Supply previous_generation_hashes.
             # Set records[identity] from row.
             records[identity] = row

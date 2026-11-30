@@ -155,7 +155,7 @@ class GenerationContextTests(unittest.TestCase):
         # Call assertIn with 'A structure that builds proteins.'.
         self.assertIn('A structure that builds proteins.', prompt)
         # Call assertIn with 'Biology'.
-        self.assertIn('Biology', prompt)
+        self.assertNotIn('Biology', prompt)
         # Read each sentinel from the supplied literal.
         for sentinel in ('Loop', 'Repeats Python code.', 'Python', 'OLD_ANSWER_SENTINEL',
                          'PYTHON_HISTORY_SENTINEL', 'Wrong definition A'):
@@ -260,13 +260,14 @@ class GenerationContextTests(unittest.TestCase):
             # Create a test double for model.
             model = Mock(return_value={'wrong_answers': ['Fresh answer A', 'Fresh answer B', 'Fresh answer C']})
             # Create a test double for regenerate.
-            regenerate = Mock(side_effect=lambda row, settings: generate_wrong_answers(row, settings, request=model))
+            regenerate = Mock(side_effect=lambda row, settings, **kwargs: generate_wrong_answers(row, settings, request=model, **kwargs))
             # Keep patch.object(backend, 'rescan', return_value=[]), patch('quiz_backend.backend.generate_wrong_answers', regenerate) active for this block.
             with patch.object(backend, 'rescan', return_value=[]), patch('quiz_backend.backend.generate_wrong_answers', regenerate):
                 # Use QuizEngine(backend) to obtain engine.
                 engine = QuizEngine(backend)
                 # Use engine.start(…) to obtain state.
                 state = engine.start(dict(direction='forward', length=1, question_ids=[target['source_id']]))
+                displayed = [answer['text'] for answer in state['question']['answers']]
                 # Make an independent copy for before_unrelated.
                 before_unrelated = deepcopy(unrelated)
                 # Prepare progress_keys for this operation.
@@ -276,7 +277,7 @@ class GenerationContextTests(unittest.TestCase):
                 # Use engine.operate('regenerate', dict(session_id=state['session_id'])) to obtain state.
                 state = engine.operate('regenerate', dict(session_id=state['session_id']))
             # Check the single call to regenerate and its arguments.
-            regenerate.assert_called_once_with(target, backend.settings)
+            regenerate.assert_called_once_with(target, backend.settings, exclude=displayed)
             # Call model.assert_called_once().
             model.assert_called_once()
             # Verify unrelated matches before_unrelated.

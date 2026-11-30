@@ -72,6 +72,10 @@ export class QuizClient {
   private requests = new AbortController();
 
   setEnabled(enabled: boolean) {
+<<<<<<< Updated upstream
+=======
+    if (enabled === this.enabled) return;
+>>>>>>> Stashed changes
     this.enabled = enabled;
     this.resetConnection();
   }
