@@ -75,10 +75,11 @@ class Model(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
     def do_POST(self):
-        self.rfile.read(int(self.headers['Content-Length']))
+        request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         self.send_response(200)
         self.end_headers()
-        self.wfile.write(json.dumps({'response': json.dumps({'wrong_answers': ['X', 'Y', 'Z']})}).encode())
+        reply = {'verdict': 'pass'} if 'verdict' in request['format']['properties'] else {'wrong_answers': ['X', 'Y', 'Z']}
+        self.wfile.write(json.dumps({'response': json.dumps(reply)}).encode())
 HTTPServer(('127.0.0.1', 11434), Model).serve_forever()
 """, encoding='utf-8')
             docker('cp', str(stub), name + ':/tmp/model.py')

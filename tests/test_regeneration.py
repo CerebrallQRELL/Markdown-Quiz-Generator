@@ -313,7 +313,7 @@ class RegenerationTests(unittest.TestCase):
         )
 
     # Verify that tag only and normalized definition edits keep ready cache.
-    def test_tag_only_and_normalized_definition_edits_keep_ready_cache(self):
+    def test_subject_change_invalidates_ready_cache(self):
         # Call edit_note with api.
         self.edit_note(self.api, "#quiz #Biology\nphotosynthesis:: Study definition")
         # Keep patch(…) active for this block.
@@ -327,13 +327,8 @@ class RegenerationTests(unittest.TestCase):
             self.wait_for_state(self.api, ready=1)
         # Call edit_note with api.
         self.edit_note(self.api, "#quiz #REVIEW\nphotosynthesis:: **Study definition**")
-        # Verify self.queue.submit(self.api) matches 0.
-        self.assertEqual(self.queue.submit(self.api), 0)
-        # Verify self.api.dispatch('GET', '/sync/status', {}) matches dict(pending=0, failed=0, ready=1, waiting=0).
-        self.assertEqual(
-            self.api.dispatch("GET", "/sync/status", {}),  # Complete the inputs for self.assertEqual.
-            dict(pending=0, failed=0, ready=1, waiting=0),  # Supply pending, failed, ready, waiting.
-        )
+        self.wait_for_state(self.api, waiting=1, ready=0)
+        self.assertEqual(self.api.backend.terms[0]['wrong_answers'], [])
 
     # Verify that sync requests queue generation only when enabled.
     def test_sync_requests_queue_generation_only_when_enabled(self):

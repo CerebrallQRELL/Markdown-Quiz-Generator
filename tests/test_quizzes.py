@@ -35,18 +35,18 @@ class TermTests(unittest.TestCase):
         row = self.rows[0]
         row['wrong_answers'] = ['Alpha', 'Beta', 'Gamma']
         request = Mock(side_effect=[{'wrong_answers': ['Gamma.', '**BETA**', 'Alpha']},
-                                    {'wrong_answers': ['Delta', 'Epsilon', 'Zeta']}])
+                                    {'wrong_answers': ['Delta', 'Epsilon', 'Zeta']}, {'verdict': 'pass'}])
         answers = generate_wrong_answers(row, self.settings, request, exclude=row['wrong_answers'])
         self.assertEqual(answers, ['Delta', 'Epsilon', 'Zeta'])
         self.assertEqual(row['wrong_answers'], answers)
-        self.assertEqual(request.call_count, 2)
+        self.assertEqual(request.call_count, 3)
 
     def test_reverse_regeneration_in_small_vault_preserves_forward_cache(self):
         row = self.rows[0]
         row['wrong_answers'] = ['Cached A', 'Cached B', 'Cached C']
-        request = Mock(return_value={'wrong_answers': ['Five', 'Six', 'Seven']})
+        request = Mock(return_value={'verdict': 'pass', 'wrong_answers': ['Five', 'Six', 'Seven']})
         original = build_question(row, self.rows, self.settings, 'reverse',
-                                  request=Mock(return_value={'wrong_answers': ['A', 'B', 'C']}))
+                                  request=Mock(return_value={'verdict': 'pass', 'wrong_answers': ['A', 'B', 'C']}))
         fresh = build_question(row, self.rows, self.settings, 'reverse', request=request,
                                previous_choices=original['choices'])
         self.assertEqual(set(original['choices']) & set(fresh['choices']), {'One'})
@@ -74,7 +74,7 @@ class TermTests(unittest.TestCase):
     # Verify that cache and reverse no llm.
     def test_forward_cache_and_separate_reverse_generation(self):
         # Create a test double for request.
-        request = Mock(return_value={'wrong_answers': ['a', 'b', 'c']})
+        request = Mock(return_value={'verdict': 'pass', 'wrong_answers': ['a', 'b', 'c']})
         # Set record from self.rows[0].
         record = self.rows[0]
         # Call build_question with record.
@@ -84,7 +84,7 @@ class TermTests(unittest.TestCase):
         # Use build_question(…) to obtain question.
         question = build_question(record, self.rows, self.settings, 'reverse', rng=random.Random(1), request=request)
         # Verify request.call_count matches 1.
-        self.assertEqual(request.call_count, 2)
+        self.assertEqual(request.call_count, 4)
         # Verify question['choices'][question['correct_index']] matches 'One'.
         self.assertEqual(question['choices'][question['correct_index']], 'One')
         # Verify len(set(question['choices'])) matches 4.
@@ -96,11 +96,11 @@ class TermTests(unittest.TestCase):
         self.rows[0]['mastery'] = 5
         # Create a test double for request.
         request = Mock(side_effect=[{'wrong_answers': ['a', 'a', 'b']},
-            {'wrong_answers': ['**First**', 'b', 'c']}, {'wrong_answers': ['a', 'b', 'c']}])  # Supply wrong_answers.
+            {'wrong_answers': ['**First**', 'b', 'c']}, {'wrong_answers': ['a', 'b', 'c']}, {'verdict': 'pass'}])  # Supply wrong_answers.
         # Call generate_wrong_answers with self.rows[0].
         generate_wrong_answers(self.rows[0], self.settings, request)
         # Verify request.call_count matches 3.
-        self.assertEqual(request.call_count, 3)
+        self.assertEqual(request.call_count, 4)
         # Verify self.rows[0]['mastery'] matches 5.
         self.assertEqual(self.rows[0]['mastery'], 5)
         # Create a test double for request.
@@ -112,22 +112,22 @@ class TermTests(unittest.TestCase):
         # Verify request.call_count matches 3.
         self.assertEqual(request.call_count, 3)
 
-    def test_only_pair_is_sent_in_both_directions_and_on_retries(self):
+    def test_prompt_scopes_context_and_exclusions_in_both_directions(self):
         row = dict(self.rows[0], tags=['PrivateTag'], source_file='PrivateNote.md')
         for direction in ('reverse', 'forward'):
             with self.subTest(direction=direction):
                 used = ['Old A', 'Old B', 'Old C']
                 new = ['New A', 'New B', 'New C']
-                request = Mock(side_effect=[{'wrong_answers': used}, {'wrong_answers': new}])
+                request = Mock(side_effect=[{'wrong_answers': used}, {'wrong_answers': new}, {'verdict': 'pass'}])
                 result = generate_wrong_answers(row, self.settings, request, exclude=used,
                                                 reverse=direction == 'reverse')
                 self.assertEqual(result, new)
-                first, retry = request.call_args_list
-                self.assertEqual(first, retry)
-                instructions, material = first.args[1].split('\n', 1)
-                self.assertEqual(json.loads(material), {'term': 'One', 'definition': 'First'})
-                for extra in ['PrivateTag', 'PrivateNote.md', *used, *new]:
-                    self.assertNotIn(extra, instructions)
+                first, retry, review = request.call_args_list
+                material = json.loads(first.args[1].split('\n', 1)[1])
+                self.assertEqual(material, {'term': 'One', 'definition': 'First', 'subject_tags': ['privatetag'],
+                                            'note_title': 'PrivateNote', 'details': [], 'previous_distractors_to_avoid': used})
+                self.assertIn('Last failure', retry.args[1])
+                self.assertIn('proposed_distractors', review.args[1])
 
     def test_retries_structured_strings_before_caching_choices(self):
         malformed = r'{\"One\": {\"definition\": \"Wrong\"}}'
@@ -135,12 +135,12 @@ class TermTests(unittest.TestCase):
         request = Mock(side_effect=[
             {"wrong_answers": [malformed, "Plain B", "Plain C"]},
             {"wrong_answers": ['["Two options", "in one choice"]', "Plain B", "Plain C"]},
-            {"wrong_answers": valid},
+            {"wrong_answers": valid}, {"verdict": "pass"},
         ])
         row = self.rows[0]
         self.assertEqual(generate_wrong_answers(row, self.settings, request), valid)
         self.assertEqual(row["wrong_answers"], valid)
-        self.assertEqual(request.call_args_list[0], request.call_args_list[-1])
+        self.assertIn('Last failure', request.call_args_list[-2].args[1])
 
 
 # Define Code Tests.

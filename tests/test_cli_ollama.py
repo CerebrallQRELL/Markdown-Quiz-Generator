@@ -49,7 +49,7 @@ class CLITests(unittest.TestCase):
                 # Call assertIn with 'Study'.
                 self.assertIn('Study', output.getvalue())
             self.enterContext(patch("quiz_backend.quiz.term_quiz.request_json",
-                                    return_value={"wrong_answers": ["X", "Y", "Z"]}))
+                                    return_value={"verdict": "pass", "wrong_answers": ["X", "Y", "Z"]}))
             # Term quiz, all tags, reverse mode, one question, answer A, exit.
             with patch('builtins.input', side_effect=['1', '', '3', '1', 'A', '6']), patch('sys.stdout', new_callable=io.StringIO):
                 # Verify main(args) matches 0.

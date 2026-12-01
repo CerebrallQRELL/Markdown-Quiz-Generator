@@ -26,7 +26,8 @@ from .code_quiz import generate_code_quiz, generation_hash
 # Use eligible from selection.
 from .selection import eligible
 # Use generate_wrong_answers from term_quiz.
-from .term_quiz import generate_wrong_answers, validate_wrong_answers
+from .term_quiz import generate_wrong_answers
+from .distractors import DISTRACTOR_FORMAT, cached_answers, context_key, foreign_choices, store_answers
 
 # Take this branch when TYPE_CHECKING.
 if TYPE_CHECKING:
@@ -68,6 +69,8 @@ def generation_cache_version(kind: str, record: dict, settings: Settings) -> str
         settings.ollama_model,  # Complete the inputs for context.
     ]
     # Take this branch when kind == 'code'.
+    if kind == "term":
+        context.extend((DISTRACTOR_FORMAT, context_key(record)))
     if kind == "code":
         # Call context.extend with the values of settings.
         context.extend(
@@ -128,7 +131,7 @@ def cached_code(record: dict, settings: Settings, difficulty: str) -> str | None
 def _cached_result(kind: str, row: dict):
     if kind == "term":
         try:
-            return validate_wrong_answers(row.get("wrong_answers"), row["definition"])
+            return cached_answers(row)
         except ValueError:
             return None
     return row.get("generation_hash")
@@ -296,7 +299,8 @@ class RegenerationQueue:
                         # Leave this loop.
                         break
                     # The generator gets study fields only. Progress may change before it finishes.
-                    keys = ("source_id", "term", "definition") if kind == "term" else (
+                    keys = ("source_id", "term", "definition", "source_file", "details", "tags",
+                            "wrong_answers", "wrong_answers_receipt", "distractor_format") if kind == "term" else (
                         "source_id",  # Complete the inputs for keys.
                         "tags",  # Complete the inputs for keys.
                         "original_code",  # Complete the inputs for keys.
@@ -310,7 +314,6 @@ class RegenerationQueue:
                     }
                     # Call self._pending.add with key.
                     self._pending.add(key)
-                    # Call self._queue.put_nowait with _Job(context, kind, version, settings, snapshot).
                     self._queue.put_nowait(
                         _Job(context, kind, version, settings, snapshot)  # Complete the inputs for self._queue.put_nowait.
                     )
@@ -363,8 +366,8 @@ class RegenerationQueue:
         with job.context.lock:
             # Take this branch when self._latest(job) is None.
             if self._latest(job) is None:
-                # Finish this operation early.
                 return
+            blocked = foreign_choices(job.source, job.context.backend.terms) if job.kind == "term" else set()
         # Handle the items during this operation.
         try:
             # Make an independent copy for source.
@@ -372,9 +375,10 @@ class RegenerationQueue:
             # Take this branch when job.kind == 'term'.
             if job.kind == "term":
                 # Prepare generated for this operation.
-                generated = {
-                    "wrong_answers": generate_wrong_answers(source, job.settings)  # Supply wrong_answers.
-                }
+                options = {"blocked": blocked} if blocked else {}
+                answers = generate_wrong_answers(source, job.settings, **options)
+                store_answers(source, False, answers)
+                generated = {key: source[key] for key in ("wrong_answers", "wrong_answers_receipt", "distractor_format")}
             else:  # Use the alternative path when the preceding condition does not apply.
                 # Call generate_code_quiz with source.
                 generate_code_quiz(
@@ -406,6 +410,12 @@ class RegenerationQueue:
             # Take this branch when row is not None.
             if row is not None:
                 # Call job.context.backend.publish_generation with job.kind.
+                if generated and job.kind == "term":
+                    try:
+                        cached_answers({**row, **generated}, blocked=foreign_choices(row, job.context.backend.terms))
+                    except ValueError:
+                        log.warning("MC background choices became invalid during generation; discarding result")
+                        return
                 if generated and row.get("variation_pool"):
                     generated.pop("variation_pool", None)
                 job.context.backend.publish_generation(

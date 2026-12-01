@@ -19,8 +19,9 @@ import shutil
 from typing import TypedDict
 
 # Use logging.getLogger(__name__) to obtain log.
+from ..quiz.distractors import DISTRACTOR_FORMAT, answer_field, cached_answers, context_key
+
 log = logging.getLogger(__name__)
-DISTRACTOR_FORMAT = "pair-v1"
 
 
 class ProgressRecord(TypedDict):
@@ -110,7 +111,7 @@ def read_json(path: Path, expected_type=list):
                         # Report Value Error.
                         raise ValueError(f"Invalid {key}")
                 # Read each key from ('tags', 'wrong_answers', 'history', 'previous_generation_hashes').
-                for key in ("tags", "wrong_answers", "history", "previous_generation_hashes"):
+                for key in ("tags", "history", "previous_generation_hashes"):
                     # Take this branch when key in row and (not isinstance(row[key], list)).
                     if key in row and not isinstance(row[key], list):
                         # Report Value Error.
@@ -160,7 +161,9 @@ def load_records(data_path, kind):
     # Choose fields based on kind == 'term'.
     fields = ('term', 'definition', 'term_hash', 'definition_hash') if kind == 'term' else ('language', 'original_code')
     # Read stored JSON into records.
-    records = read_json(collection_path(data_path, kind))
+    path = collection_path(data_path, kind)
+    records = read_json(path)
+    repaired = False
     # Read each row from records.
     for row in records:
         # Enforce the following requirement: Saved quiz records have missing or invalid source fields. Repair the JSON data before retrying.
@@ -181,10 +184,24 @@ def load_records(data_path, kind):
                 for key in ('generated_code', 'blank_code', 'answer', 'expected_output', 'difficulty')):
             # Report Value Error.
             raise ValueError('Saved code quiz is incomplete. Repair the JSON data before retrying.')
-        if kind == 'term' and row.get('distractor_format') != DISTRACTOR_FORMAT:
-            row.update(wrong_answers=[], distractor_format=DISTRACTOR_FORMAT)
-            row.pop('generation_failed_version', None)
-    # Return records.
+        if kind == 'term':
+            previous = row.copy()
+            for reverse in (False, True):
+                field = answer_field(reverse)
+                try:
+                    cached_answers(row, reverse)
+                except ValueError:
+                    if row.get(field) or row.get(field + '_receipt'):
+                        log.info('Invalidated %s for %s', field, row['source_id'])
+                    row[field] = []
+                    row.pop(field + '_receipt', None)
+            if row.get('distractor_format') != DISTRACTOR_FORMAT:
+                row.pop('generation_failed_version', None)
+                row.pop('generation_version', None)
+            row['distractor_format'] = DISTRACTOR_FORMAT
+            repaired |= previous != row
+    if repaired:
+        write_json(path, records)
     return records
 
 
@@ -215,7 +232,7 @@ def sync_records(existing, parsed, *, kind="term", scanned_files=None, failed_fi
         # Take this branch when row is None.
         if row is None:
             # Choose row based on kind == 'term'.
-            row = {**progress_fields(), "wrong_answers": [], "distractor_format": DISTRACTOR_FORMAT} if kind == "term" else {
+            row = {**progress_fields(), "wrong_answers": [], "reverse_wrong_answers": [], "distractor_format": DISTRACTOR_FORMAT} if kind == "term" else {
                 **progress_fields(), "previous_generation_hashes": []}  # Supply previous_generation_hashes.
             # Set records[identity] from row.
             records[identity] = row
@@ -247,6 +264,12 @@ def sync_records(existing, parsed, *, kind="term", scanned_files=None, failed_fi
                 # Remove key from row.
                 row.pop(key, None)
         # Take this branch when kind == 'term' and 'details' not in source.
+        if kind == "term" and "term" in row and context_key(row) != context_key(source):
+            for field in ("wrong_answers", "reverse_wrong_answers"):
+                row[field] = []
+                row.pop(field + "_receipt", None)
+            row.pop("generation_version", None)
+            row.pop("generation_failed_version", None)
         if kind == "term" and "details" not in source:
             # Remove 'details' from row.
             row.pop("details", None)

@@ -12,6 +12,7 @@ from .quiz.spaced_repetition import record_answer, reset_mastery
 from .notes.storage import collection_path, load_records, write_json, sync_records
 # Use build_question, generate_wrong_answers from quiz.term_quiz.
 from .quiz.term_quiz import build_question, generate_wrong_answers
+from .quiz.distractors import foreign_choices
 
 
 class QuizBackend:
@@ -136,7 +137,7 @@ class QuizBackend:
     def regenerate_term(self, record, *, exclude=()):
         """Replace the wrong choices on record using the configured model, then save the term collection."""
         # Call generate_wrong_answers with record.
-        generate_wrong_answers(record, self.settings, exclude=exclude)
+        generate_wrong_answers(record, self.settings, exclude=exclude, blocked=foreign_choices(record, self.terms))
         # Call save with 'term'.
         self.save('term')
 

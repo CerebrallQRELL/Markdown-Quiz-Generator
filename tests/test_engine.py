@@ -14,7 +14,7 @@ import unittest
 # Use patch from unittest.mock.
 from unittest.mock import patch
 
-# Use QuizBackend from quiz_backend.backend.
+from quiz_backend.quiz.distractors import store_answers
 from quiz_backend.backend import QuizBackend
 # Use Settings from quiz_backend.config.
 from quiz_backend.config import Settings
@@ -52,7 +52,7 @@ class EngineTests(unittest.TestCase):
         # Read each row from self.backend.terms.
         for row in self.backend.terms:
             # Prepare row['wrong_answers'] for this operation.
-            row['wrong_answers'] = ['Wrong A', 'Wrong B', 'Wrong C']
+            store_answers(row, False, ['Wrong A', 'Wrong B', 'Wrong C'])
         # Call self.backend.save with 'term'.
         self.backend.save('term')
         # Use QuizEngine(self.backend) to obtain engine.
@@ -370,11 +370,14 @@ class EngineTests(unittest.TestCase):
         # Prepare observed for this operation.
         observed = []
         # Keep patch.object(…) active for this block.
-        with patch.object(self.backend, 'regenerate_term', side_effect=lambda row, **kwargs: observed.append(self.backend.settings.ollama_model)):
+        def generate(settings, prompt, schema):
+            observed.append(settings.ollama_model)
+            return {'wrong_answers': ['new one', 'new two', 'new three'], 'verdict': 'pass'}
+        with patch('quiz_backend.quiz.term_quiz.request_json', side_effect=generate):
             # Call self.engine.operate with 'regenerate'.
             self.engine.operate('regenerate', dict(session_id=mc['session_id'], model='new-mc-model'))
         # Verify observed matches ['new-mc-model'].
-        self.assertEqual(observed, ['new-mc-model'])
+        self.assertEqual(observed, ['new-mc-model', 'new-mc-model'])
         # Use QuizEngine(self.backend) to obtain restored.
         restored = QuizEngine(self.backend)
         # Set session from restored.sessions[mc['session_id']].

@@ -33,6 +33,9 @@ export function validateResponse(path: string, value: unknown): void {
     // Session actions return progress even after the last question is dismissed.
     valid = typeof value.session_id === 'string' && typeof value.complete === 'boolean'
       && object(value.progress) && (value.question === null || object(value.question));
+    if (object(value.question) && value.question.type === 'multiple-choice') {
+      valid = valid && validMultipleChoiceAnswers(value.question.answers);
+    }
   } else if (path === '/health') {
     // The connection screen displays separate model and runner status indicators.
     valid = value.api_version === 1 && typeof value.ollama === 'boolean' && typeof value.sandbox === 'boolean'
@@ -61,6 +64,19 @@ export function validateResponse(path: string, value: unknown): void {
   }
   // Reject an incompatible payload before the calling view updates its state.
   if (!valid) throw new Error('Incompatible or invalid backend response. Use backend API version 1.');
+}
+
+function validMultipleChoiceAnswers(value: unknown): boolean {
+  if (!Array.isArray(value) || value.length !== 4) return false;
+  const ids = new Set<string>();
+  const texts = new Set<string>();
+  for (const answer of value) {
+    if (!object(answer) || typeof answer.id !== 'string' || !answer.id.trim()
+        || typeof answer.text !== 'string' || !answer.text.trim()) return false;
+    ids.add(answer.id);
+    texts.add(answer.text.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase());
+  }
+  return ids.size === 4 && texts.size === 4;
 }
 
 /** Connect Obsidian to one backend and vault at a time. Share pending requests and reject stale responses after a switch. */

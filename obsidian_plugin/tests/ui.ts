@@ -157,6 +157,11 @@ assert.throws(() => validateResponse('/health', {status: 'ok', api_version: 2}))
 
 // Call assert.throws with () => validateResponse('/quiz/start', {question_id: 1}).
 assert.throws(() => validateResponse('/quiz/start', {question_id: 1}));
+const mcReply = (texts: string[]) => ({session_id: 'biology', complete: false, progress: {},
+  question: {type: 'multiple-choice', answers: texts.map((text, i) => ({id: String(i), text}))}});
+validateResponse('/quiz/regenerate', mcReply(['Ribosome', 'Lysosome', 'Golgi apparatus', 'Vacuole']));
+assert.throws(() => validateResponse('/quiz/regenerate', mcReply(['Ribosome', 'Lysosome', 'Vacuole'])));
+assert.throws(() => validateResponse('/quiz/resume', mcReply(['Ribosome', 'ribosome ', 'Golgi apparatus', 'Vacuole'])));
 
 
 

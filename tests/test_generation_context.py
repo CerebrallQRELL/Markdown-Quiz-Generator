@@ -10,7 +10,7 @@ import unittest
 # Use MagicMock, Mock, patch from unittest.mock.
 from unittest.mock import MagicMock, Mock, patch
 
-# Use QuizBackend from quiz_backend.backend.
+from quiz_backend.quiz.distractors import store_answers
 from quiz_backend.backend import QuizBackend
 # Use Settings from quiz_backend.config.
 from quiz_backend.config import Settings
@@ -143,19 +143,19 @@ class GenerationContextTests(unittest.TestCase):
                       wrong_answers=['OLD_ANSWER_SENTINEL'],  # Supply wrong_answers.
                       history=[{'question': 'PYTHON_HISTORY_SENTINEL'}], mastery=4)  # Supply history, mastery, question.
         # Create a test double for request.
-        request = Mock(return_value={'wrong_answers': ['Wrong definition A', 'Wrong definition B', 'Wrong definition C']})
+        request = Mock(return_value={'verdict': 'pass', 'wrong_answers': ['Wrong definition A', 'Wrong definition B', 'Wrong definition C']})
         # Call generate_wrong_answers with first.
         generate_wrong_answers(first, settings, request=request)
         # Call generate_wrong_answers with second.
         generate_wrong_answers(second, settings, request=request)
         # Set prompt from request.call_args_list[1].args[1].
-        prompt = request.call_args_list[1].args[1]
+        prompt = request.call_args_list[2].args[1]
         # Call assertIn with 'Ribosome'.
         self.assertIn('Ribosome', prompt)
         # Call assertIn with 'A structure that builds proteins.'.
         self.assertIn('A structure that builds proteins.', prompt)
         # Call assertIn with 'Biology'.
-        self.assertNotIn('Biology', prompt)
+        self.assertIn('biology', prompt)
         # Read each sentinel from the supplied literal.
         for sentinel in ('Loop', 'Repeats Python code.', 'Python', 'OLD_ANSWER_SENTINEL',
                          'PYTHON_HISTORY_SENTINEL', 'Wrong definition A'):
@@ -253,17 +253,14 @@ class GenerationContextTests(unittest.TestCase):
             # Read each (index, row) from enumerate(backend.terms).
             for index, row in enumerate(backend.terms):
                 # Call row.update().
-                row.update(wrong_answers=['Cached answer A', 'Cached answer B', 'Cached answer C'],
-                           mastery=index + 2, history=[{'previous': index}])  # Supply mastery, history, previous.
+                store_answers(row, False, ['Cached answer A', 'Cached answer B', 'Cached answer C'])
+                row.update(mastery=index + 2, history=[{'previous': index}])  # Supply mastery, history, previous.
             # Set (target, unrelated) from backend.terms.
             target, unrelated = backend.terms
             # Create a test double for model.
-            model = Mock(return_value={'wrong_answers': ['Fresh answer A', 'Fresh answer B', 'Fresh answer C']})
+            model = Mock(return_value={'verdict': 'pass', 'wrong_answers': ['Fresh answer A', 'Fresh answer B', 'Fresh answer C']})
             # Create a test double for regenerate.
-            regenerate = Mock(side_effect=lambda row, settings, **kwargs: generate_wrong_answers(row, settings, request=model, **kwargs))
-            # Keep patch.object(backend, 'rescan', return_value=[]), patch('quiz_backend.backend.generate_wrong_answers', regenerate) active for this block.
-            with patch.object(backend, 'rescan', return_value=[]), patch('quiz_backend.backend.generate_wrong_answers', regenerate):
-                # Use QuizEngine(backend) to obtain engine.
+            with patch.object(backend, 'rescan', return_value=[]), patch('quiz_backend.quiz.term_quiz.request_json', model):
                 engine = QuizEngine(backend)
                 # Use engine.start(…) to obtain state.
                 state = engine.start(dict(direction='forward', length=1, question_ids=[target['source_id']]))
@@ -277,9 +274,9 @@ class GenerationContextTests(unittest.TestCase):
                 # Use engine.operate('regenerate', dict(session_id=state['session_id'])) to obtain state.
                 state = engine.operate('regenerate', dict(session_id=state['session_id']))
             # Check the single call to regenerate and its arguments.
-            regenerate.assert_called_once_with(target, backend.settings, exclude=displayed)
-            # Call model.assert_called_once().
-            model.assert_called_once()
+            self.assertIn(displayed[0], model.call_args_list[0].args[1])
+            # Call self.assertEqual(model.call_count, 2).
+            self.assertEqual(model.call_count, 2)
             # Verify unrelated matches before_unrelated.
             self.assertEqual(unrelated, before_unrelated)
             # Verify {key: target[key] for key in progress_keys} matches before_progress.

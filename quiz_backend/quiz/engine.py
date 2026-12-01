@@ -28,7 +28,8 @@ from . import questions
 from .selection import catalog_selection, eligible, filter_questions, QuizFilters, tag_index
 # Use build_question from term_quiz.
 from ..notes.storage import DISTRACTOR_FORMAT
-from .term_quiz import build_question, validate_wrong_answers
+from .term_quiz import build_question
+from .distractors import answer_key, foreign_choices, receipt, validate_wrong_answers
 # Use record_answer, priority from spaced_repetition.
 from .spaced_repetition import record_answer, priority
 # Use load_records, read_json, write_json from notes.storage.
@@ -355,12 +356,13 @@ class QuizEngine:
                 previous_choices = ()
                 if previous_mc:
                     direction = previous_mc['direction']
-                    previous_choices = previous_mc['choices']
-                    if direction == 'forward':
-                        self.backend.regenerate_term(row, exclude=previous_choices)
-                data = build_question(row, eligible(self.backend), self.backend.settings, direction,
+                    previous_choices = list(dict.fromkeys([*previous_mc.get('previous_choices', []),
+                                                           *previous_mc['choices']]))
+                data = build_question(row, self.backend.terms, self.backend.settings, direction,
                                       cache=self.backend.terms, previous_choices=previous_choices)
                 # Call self.backend.save with 'term'.
+                if previous_choices:
+                    data['previous_choices'] = previous_choices
                 self.backend.save('term')
                 # Collect answers from data['choices'].
                 answers = [dict(id=uuid.uuid4().hex, text=t) for t in data['choices']]
@@ -368,7 +370,8 @@ class QuizEngine:
                 correct_id = answers[data['correct_index']]['id']
                 # Call data.update().
                 data.update(answers=answers, correct_answer_id=correct_id, explanation=row['definition'],
-                            distractor_format=DISTRACTOR_FORMAT)
+                            distractor_format=DISTRACTOR_FORMAT,
+                            choice_receipt=receipt(row, data['direction'] == 'reverse', data['choices']))
                 # Set fingerprint from row['definition_hash'].
                 fingerprint = row['definition_hash']
             else:  # Use the alternative path when the preceding condition does not apply.
@@ -509,18 +512,25 @@ class QuizEngine:
             return
         # Use self.rescan_source(question['source_file']) to obtain readable.
         readable = self.rescan_source(question['source_file'])
-        invalid_choices = (question['type'] == 'multiple-choice' and not question['completed']
-                           and not question['attempts'] and question.get('distractor_format') != DISTRACTOR_FORMAT)
-        if not question['completed'] and question.get('direction') == 'forward':
+        row = self.snapshot_source(session, question) if readable else None
+        invalid_choices = False
+        if row and question['type'] == 'multiple-choice' and not question['completed']:
+            reverse = question.get('direction') == 'reverse'
+            correct = row['term' if reverse else 'definition']
+            choices = question.get('choices', [])
             try:
-                validate_wrong_answers(
-                    [choice for index, choice in enumerate(question['choices']) if index != question['correct_index']],
-                    question['explanation'],
-                )
-            except ValueError:
+                index = question['correct_index']
+                if (type(index) is not int or index not in range(4) or len(choices) != 4
+                        or not isinstance(choices[index], str) or answer_key(choices[index]) != answer_key(correct)
+                        or question.get('distractor_format') != DISTRACTOR_FORMAT
+                        or question.get('choice_receipt') != receipt(row, reverse, choices)):
+                    raise ValueError('Obsolete question')
+                validate_wrong_answers([v for i, v in enumerate(choices) if i != index], correct,
+                                       blocked=foreign_choices(row, self.backend.terms), reverse=reverse)
+            except (ValueError, TypeError, KeyError):
                 invalid_choices = True
         # Take this branch when readable and self.snapshot_source(session, question).
-        if (readable and self.snapshot_source(session, question)
+        if (row
                 and question.get('exercise', 'complete') == 'complete' and not invalid_choices):
             # Finish this operation early.
             return
@@ -557,7 +567,7 @@ class QuizEngine:
         # Take this branch when question.
         if question:
             # Prepare hidden for this operation.
-            hidden = {'distractor_format', 'solutions', 'generated_code', 'correct_answer_id', 'correct_index', 'fingerprint', 'started',
+            hidden = {'previous_choices', 'choice_receipt', 'distractor_format', 'solutions', 'generated_code', 'correct_answer_id', 'correct_index', 'fingerprint', 'started',
                       'explanation', 'test_cases', 'changed_values', 'sandbox_image', 'sandbox_limits', 'terminal_job', 'terminal_stdin', 'terminal_output', 'terminal_answers'}  # Complete the inputs for hidden.
             # Collect public from question.items().
             public = {k: deepcopy(v) for k, v in question.items() if k not in hidden}

@@ -25,6 +25,7 @@ export function renderRegeneration(host: HTMLElement, controller: SessionControl
   const question = controller.state?.question;
   if (!question || question.completed || question.attempts?.length) return;
   const button = host.createEl('button', {text: 'Regenerate question'});
+  if (question.type === 'multiple-choice') button.title = 'Generate three new distractors for this question';
   button.disabled = controller.busy;
   button.addEventListener('click', () => void controller.perform('regenerate'));
 }
@@ -114,7 +115,9 @@ export function renderModelPicker(host: HTMLElement, plugin: QuizPlugin, type: Q
   let downloadTimer: number | undefined;
   // Reserve downloadObserver for the result.
   let downloadObserver: MutationObserver | undefined;
-  box.createEl('small', {text: 'Start a new quiz or regenerate an unanswered question to apply changes. Cached answers are kept.'});
+  box.createEl('small', {text: type === 'multiple-choice'
+    ? 'Regenerate an unanswered question to replace its three distractors using this model.'
+    : 'Start a new quiz or regenerate an unanswered coding question to apply changes.'});
   // Take this branch when coding.
   if (coding) {
     // Initialize variation from box.createEl('label', {cls: 'mq-field'}).

@@ -10,7 +10,7 @@ import unittest
 # Use Mock, patch from unittest.mock.
 from unittest.mock import Mock, patch
 
-# Use QuizBackend from quiz_backend.backend.
+from quiz_backend.quiz.distractors import store_answers
 from quiz_backend.backend import QuizBackend
 # Use Settings from quiz_backend.config.
 from quiz_backend.config import Settings
@@ -90,10 +90,10 @@ class RefactorTests(unittest.TestCase):
 
     # Verify that term cache can be outside reverse choice pool.
     def test_term_cache_can_be_outside_reverse_choice_pool(self):
-        # Set cached from sync_terms([], parse_markdown('A:: Alpha', 'cache.md')[0])[0].
-        cached = sync_terms([], parse_markdown('A:: Alpha', 'cache.md')[0])[0]
+        # Set cached from sync_terms([], parse_markdown('A:: Alpha', 'sub/lesson.md')[0])[0].
+        cached = sync_terms([], parse_markdown('A:: Alpha', 'sub/lesson.md')[0])[0]
         # Prepare cached['wrong_answers'] for this operation.
-        cached['wrong_answers'] = ['Wrong one', 'Wrong two', 'Wrong three']
+        store_answers(cached, False, ['Wrong one', 'Wrong two', 'Wrong three'])
         # Set record from sync_terms([], parse_markdown('A:: Alpha', 'lesson.md')[0])[0].
         record = sync_terms([], parse_markdown('A:: Alpha', 'lesson.md')[0])[0]
         # Create a test double for request.
@@ -124,7 +124,7 @@ class RefactorTests(unittest.TestCase):
             # Read each row from backend.terms.
             for row in backend.terms:
                 # Prepare row['wrong_answers'] for this operation.
-                row['wrong_answers'] = ['Wrong one', 'Wrong two', 'Wrong three']
+                store_answers(row, False, ['Wrong one', 'Wrong two', 'Wrong three'])
             # Call backend.save with 'term'.
             backend.save('term')
             # Use QuizEngine(backend) to obtain engine.

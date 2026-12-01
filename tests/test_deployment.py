@@ -20,7 +20,7 @@ from urllib.request import Request, urlopen
 # Use HTTPError from urllib.error.
 from urllib.error import HTTPError
 
-# Use APIError, QuizAPI, make_handler from quiz_backend.api.
+from quiz_backend.quiz.distractors import store_answers
 from quiz_backend.api import APIError, QuizAPI, make_handler
 # Use QuizBackend from quiz_backend.backend.
 from quiz_backend.backend import QuizBackend
@@ -160,7 +160,7 @@ class DeploymentTests(unittest.TestCase):
         # Set row from self.vault.backend.terms[0].
         row = self.vault.backend.terms[0]
         # Prepare row['wrong_answers'] for this operation.
-        row['wrong_answers'] = ['Wrong one', 'Wrong two', 'Wrong three']
+        store_answers(row, False, ['Wrong one', 'Wrong two', 'Wrong three'])
         # Call self.vault.backend.save with 'term'.
         self.vault.backend.save('term')
         # Use QuizBackend(self.vault.backend.settings) to obtain reloaded.

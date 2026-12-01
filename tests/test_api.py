@@ -33,7 +33,7 @@ class APITests(unittest.TestCase):
     # Prepare isolated state for each test.
     def setUp(self):
         self.enterContext(patch('quiz_backend.quiz.term_quiz.request_json',
-                                return_value={'wrong_answers': ['Alternative A', 'Alternative B', 'Alternative C']}))
+                                return_value={'verdict': 'pass', 'wrong_answers': ['Alternative A', 'Alternative B', 'Alternative C']}))
         # Use TemporaryDirectory() to obtain temp.
         self.temp = TemporaryDirectory()
         # Register temp cleanup for test cleanup.

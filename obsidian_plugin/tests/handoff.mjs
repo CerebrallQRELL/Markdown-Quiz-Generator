@@ -21,7 +21,7 @@ root = Path(sys.argv[1])
 prepare_security(root)
 print(json.dumps(Credentials(root).login()), flush=True)
 os.environ['DATA_PATH'] = str(root / 'data')
-with patch('quiz_backend.quiz.term_quiz.request_json', return_value={'wrong_answers': ['Stone', 'Brick', 'Sand']}):
+with patch('quiz_backend.quiz.term_quiz.request_json', return_value={'verdict': 'pass', 'wrong_answers': ['Stone', 'Brick', 'Sand']}):
     main(['--port', sys.argv[2], '--tls-cert', str(root / 'server.crt'), '--tls-key', str(root / 'server.key')])
 `;
 

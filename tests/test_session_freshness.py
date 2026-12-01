@@ -9,7 +9,7 @@ import unittest
 # Use patch from unittest.mock.
 from unittest.mock import patch
 
-# Use QuizBackend from quiz_backend.backend.
+from quiz_backend.quiz.distractors import store_answers
 from quiz_backend.api import QuizAPI
 from quiz_backend.backend import QuizBackend
 # Use Settings from quiz_backend.config.
@@ -28,7 +28,7 @@ class SessionFreshnessTests(unittest.TestCase):
     # Prepare isolated state for each test.
     def setUp(self):
         self.enterContext(patch('quiz_backend.quiz.term_quiz.request_json',
-                                return_value={'wrong_answers': ['Alternative A', 'Alternative B', 'Alternative C']}))
+                                return_value={'verdict': 'pass', 'wrong_answers': ['Alternative A', 'Alternative B', 'Alternative C']}))
         # Use TemporaryDirectory() to obtain temporary.
         temporary = TemporaryDirectory()
         # Register temporary cleanup for test cleanup.
@@ -88,7 +88,7 @@ class SessionFreshnessTests(unittest.TestCase):
 
     def test_resume_replaces_escaped_json_choices_from_an_existing_session(self):
         row = next(row for row in self.backend.terms if row["term"] == "One")
-        row["wrong_answers"] = ["Old A", "Old B", "Old C"]
+        store_answers(row, False, ["Old A", "Old B", "Old C"])
         state = self.engine.start(dict(direction="forward", question_ids=[row["source_id"]], length=1))
         question = self.engine.sessions[state["session_id"]]["question"]
         wrong_index = next(index for index in range(4) if index != question["correct_index"])

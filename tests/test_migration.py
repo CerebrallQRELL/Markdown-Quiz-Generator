@@ -52,7 +52,7 @@ class LegacyStudyMigration(unittest.TestCase):
             legacy = QuizBackend(Settings(vault_path=str(notes), data_path=str(root / 'legacy')))
             legacy.rescan(regenerate_changed=False)
             original = legacy.terms[0]
-            with patch('quiz_backend.quiz.term_quiz.request_json', return_value={'wrong_answers': ['X', 'Y', 'Z']}):
+            with patch('quiz_backend.quiz.term_quiz.request_json', return_value={'verdict': 'pass', 'wrong_answers': ['X', 'Y', 'Z']}):
                 question = legacy.term_question(original, 'reverse')
             legacy.answer_term(question, question['correct_index'])
             import_vault(root / 'legacy', root / 'study', 'saved-key')
