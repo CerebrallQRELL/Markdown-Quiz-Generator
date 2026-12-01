@@ -520,7 +520,15 @@ class QuizEngine:
             choices = question.get('choices', [])
             try:
                 index = question['correct_index']
+                answers = question.get('answers')
+                if not isinstance(answers, list) or not all(isinstance(a, dict) for a in answers):
+                    raise ValueError('Invalid saved answer list')
+                ids = [a.get('id') for a in answers]
+                if (len(ids) != 4 or not all(isinstance(i, str) and i for i in ids) or len(set(ids)) != 4
+                        or [a.get('text') for a in answers] != choices):
+                    raise ValueError('Saved answer identifiers or choices disagree')
                 if (type(index) is not int or index not in range(4) or len(choices) != 4
+                        or ids[index] != question.get('correct_answer_id')
                         or not isinstance(choices[index], str) or answer_key(choices[index]) != answer_key(correct)
                         or question.get('distractor_format') != DISTRACTOR_FORMAT
                         or question.get('choice_receipt') != receipt(row, reverse, choices)):

@@ -105,6 +105,20 @@ class SubjectDistractorTests(unittest.TestCase):
             self.assertEqual(repeat.call_count, 3)
             self.assertEqual(engine.operate('resume', dict(session_id=state['session_id']))['question'], new)
 
+    def test_resume_discards_displayed_options_that_disagree_with_reviewed_choices(self):
+        engine = QuizEngine(self.backend)
+        provider = Mock(side_effect=[{'wrong_answers': self.bio['reverse']}, {'verdict': 'pass'}])
+        with patch('quiz_backend.quiz.term_quiz.request_json', provider):
+            state = engine.start(dict(quiz_type='multiple-choice', direction='reverse', length=1,
+                                      question_ids=[self.row['source_id']]))
+        old_id = state['question']['question_id']
+        saved = engine.sessions[state['session_id']]['question']
+        saved['answers'][0]['text'] = 'Function'
+        engine.save()
+        resumed = QuizEngine(self.backend).operate('resume', dict(session_id=state['session_id']))
+        self.assertNotEqual(resumed['question']['question_id'], old_id)
+        self.assertCountEqual([a['text'] for a in resumed['question']['answers']], ['Ribosome', *self.bio['reverse']])
+
     def test_tampered_or_legacy_cache_expires_without_changing_study_history(self):
         for direction in self.bio:
             build_question(self.row, self.backend.terms, self.settings, direction,
