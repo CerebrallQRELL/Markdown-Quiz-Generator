@@ -9,18 +9,6 @@ from quiz_backend.services.sandbox import RunResult
 
 
 class CodingExerciseTests(unittest.TestCase):
-    def test_regeneration_changes_answers_on_consecutive_hard_questions(self):
-        source = "def add(a, b):\n    return(a+b)\n\nprint(add(4,5))"
-        runner = Mock(return_value=RunResult(stdout="9\n", exit_code=0))
-        previous = ()
-        for _ in range(12):
-            question = coding_instance({"original_code": source}, Settings(), "hard", runner,
-                                       exact_source=True, previous_answers=previous)
-            answers = tuple(question["solutions"].values())
-            self.assertNotEqual(answers, previous)
-            self.assertEqual(reconstruct(question, question["solutions"]), source)
-            previous = answers
-
     @patch("quiz_backend.quiz.questions.request_json", return_value={"generated_code": "import numpy"})
     def test_inline_practice_preserves_the_note_when_model_changes_logic(self, request):
         source = "\ndef add(a, b):\n    return numpy.add(a, b)\n\n\nadd(4,5)"

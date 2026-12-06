@@ -10,7 +10,7 @@ api_key.txt
 *.log
 node_modules/
 dist/
-plugin/
+/plugin/
 obsidian-data/
 
 *.key
