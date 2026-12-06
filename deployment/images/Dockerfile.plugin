@@ -1,0 +1,17 @@
+FROM node:24-bookworm-slim AS build
+WORKDIR /workspace/obsidian_plugin
+COPY obsidian_plugin/package.json obsidian_plugin/pnpm-lock.yaml obsidian_plugin/pnpm-workspace.yaml ./
+RUN npm install --global pnpm@11.25.0 && pnpm install --frozen-lockfile
+COPY obsidian_plugin/tsconfig.json obsidian_plugin/esbuild.config.mjs obsidian_plugin/supervisor.cjs ./
+COPY obsidian_plugin/src/ ./src/
+COPY deployment/ /workspace/deployment/
+COPY quiz_backend/ /workspace/quiz_backend/
+COPY vault/example.md /workspace/vault/example.md
+RUN pnpm build
+
+FROM node:24-bookworm-slim
+WORKDIR /plugin
+COPY --from=build /workspace/obsidian_plugin/main.js ./
+COPY obsidian_plugin/manifest.json obsidian_plugin/styles.css obsidian_plugin/supervisor.cjs ./
+COPY deployment/local-docker/configure-vault.cjs ./
+ENTRYPOINT ["node", "configure-vault.cjs"]

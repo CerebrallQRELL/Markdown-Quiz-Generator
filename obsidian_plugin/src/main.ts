@@ -1,9 +1,11 @@
 /** Plugin lifecycle, backend startup and vault synchronization. */
 import { readFile } from 'node:fs/promises';
+import { lstatSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { SessionController } from './quiz/session';
 import { LocalDocker } from './backend/lifecycle';
+import { installLocalBackend } from './backend/installer';
 // Import dependencies from obsidian.
 import { FileSystemAdapter, MarkdownView, Notice, Plugin, TAbstractFile, TFile, TFolder } from 'obsidian';
 // Import dependencies from ./backend/api.
@@ -92,6 +94,7 @@ const SYNC_RETRY_MS = 250;
 
 // Define the quiz plugin implementation.
 export default class QuizPlugin extends Plugin {
+  private modelSettingsTab?: QuizSettingsTab;
   // Track sessions.
   private sessions = new Map<string, SessionController>();
   // Session.
@@ -219,6 +222,7 @@ export default class QuizPlugin extends Plugin {
     }});
     // Call this.addSettingTab with new QuizSettingsTab(this.app, this).
     const settingsTab = new QuizSettingsTab(this.app, this);
+    this.modelSettingsTab = settingsTab;
     this.addSettingTab(settingsTab);
     this.register(() => settingsTab.hide());
     // Call registerReadingWidgets with this.
@@ -289,8 +293,11 @@ export default class QuizPlugin extends Plugin {
 
   // Watch development build.
   private watchDevelopmentBuild() {
-    // Take this branch when !this.dockerDesktop || process.env.MQ_DEMO_DEVELOPMENT !== '1'.
-    if (!this.dockerDesktop || process.env.MQ_DEMO_DEVELOPMENT !== '1') return;
+    let linkedBuild = false;
+    try {
+      linkedBuild = lstatSync(join(this.vaultPath(), this.app.vault.configDir, 'plugins', this.manifest.id, 'main.js')).isSymbolicLink();
+    } catch { /* An unlinked or non-filesystem installation uses normal reload behavior. */ }
+    if (!linkedBuild && (!this.dockerDesktop || process.env.MQ_DEMO_DEVELOPMENT !== '1')) return;
     // Initialize folder from this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this….
     const folder = this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`;
     // Update this.developmentReloader.
@@ -303,8 +310,8 @@ export default class QuizPlugin extends Plugin {
       // Return files.map(file => `${file!.mtime}:${file!.size}`).join('|').
       return files.map(file => `${file!.mtime}:${file!.size}`).join('|');
     }, () => [...this.sessions.values()].some(controller => controller.busy), async () => {
-      // Obsidian exposes no public plugin reload API. Keep this narrow internal
-      // bridge exclusively in the opt-in Docker development environment.
+      // Obsidian exposes no public plugin reload API. Use the internal bridge
+      // only for an explicit linked build or the opt-in Docker development environment.
       const manager = (this.app as unknown as {plugins?: DevelopmentPluginManager}).plugins;
       // Take this branch when !manager || typeof manager.disablePlugin !== 'function' || typeo….
       if (!manager || typeof manager.disablePlugin !== 'function' || typeof manager.enablePlugin !== 'function') {
@@ -361,8 +368,37 @@ export default class QuizPlugin extends Plugin {
   connectionStatus = 'Disconnected';
   connected = false;
   private connectingBackend?: Promise<void>;
+  private installation?: Promise<void>;
 
-  async connectBackend(startLocal = false) {
+  get initializingLocalBackend() { return !!this.installation; }
+
+  initializeLocalBackend() {
+    if (this.settings.connectionMode !== 'local' || this.dockerDesktop)
+      return Promise.reject(new Error('Select Local Docker on your desktop to initialize the backend.'));
+    if (this.installation) return this.installation;
+    this.disconnectBackend();
+    const epoch = this.connectionEpoch;
+    const current = () => this.active && epoch === this.connectionEpoch;
+    this.connectionStatus = 'Starting the local Docker installer…';
+    this.installation = installLocalBackend(message => {
+      if (current()) this.connectionStatus = message;
+    }).then(async () => {
+      if (current()) await this.openBackend();
+    }).catch(error => {
+      if (current()) {
+        this.connectionStatus = errorMessage(error);
+        throw error;
+      }
+    }).finally(() => { this.installation = undefined; });
+    return this.installation;
+  }
+
+  connectBackend(startLocal = false) {
+    if (this.settings.connectionMode === 'local' && this.installation) return this.installation;
+    return this.openBackend(startLocal || this.settings.autoStart);
+  }
+
+  private async openBackend(startLocal = false) {
     if (this.connectingBackend) return this.connectingBackend;
     const epoch = this.connectionEpoch;
     this.connectionStatus = 'Connecting…';
@@ -373,7 +409,7 @@ export default class QuizPlugin extends Plugin {
     const connect = async () => {
       if (this.settings.connectionMode === 'local') {
         this.attachLocal();
-        if (startLocal || this.settings.autoStart) await this.launchBackend();
+        if (startLocal) await this.launchBackend();
         await this.prepareLocalClient();
       }
       check();
@@ -381,6 +417,11 @@ export default class QuizPlugin extends Plugin {
       check();
       this.connected = true;
       this.connectionStatus = this.healthMessage(health);
+      this.modelSettingsTab?.containerEl.dispatchEvent(new Event('mq-backend-connected'));
+      // A pane opened before the connection finished has already failed its
+      // initial refresh. Retry it now so the first vault sync populates its
+      // tag choices and question count without another click.
+      for (const leaf of this.app?.workspace?.getLeavesOfType?.(VIEW_TYPE) ?? []) void (leaf.view as QuizView).refresh();
     };
     this.connectingBackend = connect().catch(error => {
       if (epoch === this.connectionEpoch) {

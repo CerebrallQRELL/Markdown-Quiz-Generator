@@ -52,6 +52,9 @@ try {
   await build({entryPoints: ['tests/ui.ts'], bundle: true, platform: 'node', format: 'esm', target: 'node22', outfile,
     // Supply alias for the enclosing object.
     plugins: [{name: 'mock-https', setup(build) {
+      build.onResolve({filter: /^\.\/backend\/installer$/}, () => ({path: 'installer', namespace: 'setup-test'}));
+      build.onLoad({filter: /.*/, namespace: 'setup-test'}, () => ({contents:
+        'export const installLocalBackend = progress => globalThis.__installLocal(progress);'}));
       build.onResolve({filter: /^\.\/transport$/}, () => ({path: 'transport', namespace: 'mock'}));
       build.onLoad({filter: /.*/, namespace: 'mock'}, () => ({contents: 'export class ServerTransport { send(options) { return globalThis.__quizRequest(options); } }'}));
     }}], alias: {obsidian: path.resolve('tests/obsidian-stub.ts')}});

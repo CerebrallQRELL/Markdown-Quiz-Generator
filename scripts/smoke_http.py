@@ -22,7 +22,7 @@ def docker(*args):
 def main():
     name = 'markdown-quiz-test-' + secrets.token_hex(6)
     image = 'markdown-quiz-refactor-check'
-    docker('build', '-q', '-f', 'deployment/Dockerfile', '--target', 'backend', '-t', image, '.')
+    docker('build', '-q', '-f', 'deployment/images/Dockerfile', '--target', 'backend', '-t', image, '.')
     container_test = Path('/.dockerenv').exists()
     network = ['--network', 'container:' + socket.gethostname()] if container_test else ['-p', '127.0.0.1::8765']
     docker('run', '-d', '--name', name, '-e', 'DATA_PATH=/data', '-e', 'OLLAMA_URL=http://127.0.0.1:11434', *network, image)

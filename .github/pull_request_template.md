@@ -4,7 +4,7 @@ Describe the problem and resulting behavior.
 
 ## Validation
 
-- [ ] `docker compose --profile test run --build --rm tests` passes.
+- [ ] The Python test suite and Docker HTTPS smoke test pass.
 - [ ] New behavior includes tests in this PR.
 - [ ] Manual scenarios and Mermaid diagrams reflect the change.
 - [ ] No credentials or user data are committed.

@@ -1,5 +1,5 @@
 /** Reading-view and Live Preview placement of shared coding practice controls. */
-import { renderRegeneration } from '../settings/modelPicker';
+import { modelFor, renderRegeneration } from '../settings/modelPicker';
 // Import dependencies from obsidian.
 import { MarkdownRenderChild, TFile, editorInfoField, editorLivePreviewField } from 'obsidian';
 // Import dependencies from @codemirror/state.
@@ -13,7 +13,7 @@ import { errorMessage } from '../backend/api';
 // Import dependencies from ./blocks.
 import { codeHash, findBlocks, normalizeCode } from './blocks';
 // Import types from ../types.
-import type { CodeBlock, Difficulty } from '../types';
+import type { CodeBlock, Difficulty, ModelsResponse } from '../types';
 // Import types from ../quiz/session.
 import type { SessionController } from '../quiz/session';
 // Import dependencies from ./questionRenderers.
@@ -62,6 +62,19 @@ export function mountPractice(plugin: QuizPlugin, host: HTMLElement, source: str
     const {controller, hash} = await ready;
     // Wait for controller.start with the configured fields.
     localError = '';
+    if (plugin.settings.codingModelVariations && !plugin.settings.codingApiModel) {
+      try {
+        const model = modelFor(plugin.settings, 'coding');
+        const {models} = await plugin.api.call<ModelsResponse>('/models');
+        if (!model || !models.some(name => name === model || name === `${model}:latest`)) {
+          localError = model ? `Coding model ${model} is not installed. Download it in plugin settings before starting practice.`
+            : 'No coding model is selected. Choose or download one in plugin settings before starting practice.';
+        }
+      } catch (error) {
+        localError = `Could not check installed coding models: ${errorMessage(error)}`;
+      }
+      if (localError) { render(); return; }
+    }
     await controller.start({quiz_type: 'coding', source_file: source, code_hash: hash, regenerate_code: regenerate,
       // Supply occurrence for the enclosing object.
       occurrence: block.occurrence, tags: [], exclude_tags: [], date_from: '', date_to: '', due_only: false,

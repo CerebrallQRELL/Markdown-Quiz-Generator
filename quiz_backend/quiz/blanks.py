@@ -31,6 +31,11 @@ RANK_SCHEMA = {
 }
 
 
+def blank_byte_budget(raw):
+    """Leave context visible while allowing one literal in a short example."""
+    return max(len(raw) * 0.55, min(24, len(raw) * 0.8))
+
+
 def blank_candidates(code):
     if re.search(r"<BLANK(?:_\d+)?>", code):
         raise ValueError("Source contains a reserved blank marker.")
@@ -40,7 +45,7 @@ def blank_candidates(code):
     parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
 
     def add(start, end, role, level, priority):
-        if start >= end or end - start > min(360, max(2, len(raw) * 0.55)):
+        if start >= end or end - start > min(360, max(2, blank_byte_budget(raw))):
             return
         if (start, end) not in spans or spans[start, end]["priority"] < priority:
             spans[start, end] = dict(start=start, end=end, role=role, difficulty=level, priority=priority)
@@ -212,7 +217,7 @@ def make_blanks(
             a, b = item["start"], item["end"]
             if any(a < end and b > start for start, end, _ in spans):
                 continue
-            if spans and sum(end - start for start, end, _ in spans) + b - a > len(raw) * 0.55:
+            if spans and sum(end - start for start, end, _ in spans) + b - a > blank_byte_budget(raw):
                 continue
             spans.append((a, b, key))
             if len(spans) == target:
@@ -233,7 +238,7 @@ def make_blanks(
             break
     chosen = best[1]
     if len(chosen) < minimum:
-        chosen = minimum_configuration(candidates, minimum, len(raw) * 0.55)
+        chosen = minimum_configuration(candidates, minimum, blank_byte_budget(raw))
     pieces, blanks, solutions, cursor = [], [], {}, 0
     for index, (a, b, key) in enumerate(chosen, 1):
         identity, marker = f"blank_{index}", f"<BLANK_{index}>"

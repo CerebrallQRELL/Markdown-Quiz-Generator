@@ -1,0 +1,14 @@
+*
+!quiz_backend/
+!quiz_backend/**/
+!quiz_backend/**/*.py
+!deployment/
+!deployment/images/
+!deployment/images/Dockerfile
+!deployment/images/bootstrap_server.py
+!vault/
+!vault/example.md
+**/__pycache__/
+**/tests/
+**/test_*.py
+**/*_test.py

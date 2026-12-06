@@ -1,7 +1,7 @@
 {
   "id": "markdown-quiz-generator",
   "name": "Markdown Quiz Generator",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "minAppVersion": "1.11.5",
   "description": "Study Markdown terms in a quiz sidebar and practice Python inline using a Docker quiz backend.",
   "author": "Markdown Quiz Generator contributors",

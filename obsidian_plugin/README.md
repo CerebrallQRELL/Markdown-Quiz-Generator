@@ -3,9 +3,9 @@
 Source for the sidebar and inline practice UI. Python remains the authority for
 parsing, generation, scheduling, persistence, and sandboxed execution.
 
-The installable folder is `../plugin/markdown-quiz-generator`.
-See [Obsidian setup](../docs/OBSIDIAN_SETUP.md) for installation, configuration,
-API details, and GitHub packaging.
+The installable folder is `../dist/plugin/markdown-quiz-generator` after running the release packager.
+See the [installation guide](../deployment/plugin/INSTALL.md) for setup and the
+[central guide](../INSTALLATION.md) for all release packages.
 
 Build with `pnpm install --frozen-lockfile` and `pnpm build` using Node 24+ and
 pnpm 11.25.0. Run `pnpm test` for frontend checks. Output is CommonJS `main.js`;

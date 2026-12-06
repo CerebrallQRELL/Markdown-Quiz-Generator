@@ -59,8 +59,8 @@ from .services.model_downloads import ModelDownloads, DownloadBusyError, Downloa
 # Use read_json, write_json from notes.storage.
 from .notes.storage import read_json, write_json
 
-# Set VERSION to '1.4.0'.
-VERSION = '1.4.0'
+# Set VERSION to '1.4.1'.
+VERSION = '1.4.1'
 # Set MAX_SYNC_REVISION from 2 ** 53 - 1.
 MAX_SYNC_REVISION = 2**53 - 1  # Largest integer the JavaScript client round-trips exactly.
 # Use logging.getLogger(__name__) to obtain log.

@@ -1,6 +1,6 @@
 [tool.ruff]
 target-version = "py311"
-include = ["quiz_backend/**/*.py", "deployment/*.py", "scripts/*.py", "tests/*.py"]
+include = ["quiz_backend/**/*.py", "deployment/**/*.py", "scripts/*.py", "tests/*.py"]
 
 [tool.ruff.lint]
 # Catch syntax errors and undefined names without reformatting existing code.

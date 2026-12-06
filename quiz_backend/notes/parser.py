@@ -202,22 +202,6 @@ def _label(text, name):
     return None
 
 
-# Check whether a line looks like ordinary note text rather than another Markdown
-# structure.
-def _plain_text(raw, content):
-    # Return the values of content, raw, re.
-    return (
-        content  # Complete the inputs for the returned value.
-        # Reject indented code, including lines beginning with four spaces or a tab.
-        and not raw.startswith(("    ", "\t"))
-        # Reject headings, quotes, fences, bold-leading text, tables, HTML-like text,
-        # and delimiters.
-        and not content.startswith(("#", ">", "`", "~", "**", "|", "<", "---"))
-        # Reject unordered and numbered list items.
-        and not re.match(r"^(?:[-+*]|\d+[.)])\s", content)
-    )
-
-
 def _read_term(lines, index):
     """Return the term, definition line, and inline tags for any supported format."""
     # Set raw from lines[index].
@@ -249,22 +233,6 @@ def _read_term(lines, index):
         term, definition = content.split("::", 1)
         # Return (term, definition, index, tags).
         return term, definition, index, tags
-    # Plain-text format: a standalone term followed by a definition; reject sentence-
-    # ending punctuation in the term.
-    elif _plain_text(raw, content) and not content.endswith((".", "!", "?", ":", ";")):
-        # A standalone term must be separated from its definition by a blank line.
-        definition_index = _next_content(lines, index + 1)
-        # Require at least one blank line between the term and its definition.
-        if index + 1 < definition_index < len(lines):
-            # Set raw_definition from lines[definition_index].
-            raw_definition = lines[definition_index]
-            # Use _note_content(raw_definition) to obtain (definition, definition_tags).
-            definition, definition_tags = _note_content(raw_definition)
-            # Ensure the next content line looks like a plain definition rather than
-            # another inline term.
-            if _plain_text(raw_definition, definition) and "::" not in definition:
-                # Return (content, definition, definition_index, tags + definition_tags).
-                return content, definition, definition_index, tags + definition_tags
     # No supported term format was recognized at this line.
     return None
 

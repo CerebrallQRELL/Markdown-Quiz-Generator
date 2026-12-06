@@ -23,6 +23,11 @@ from quiz_backend.notes.storage import read_json, reset_quiz_data, sync_terms
 
 # Define Mixed Format Tests.
 class MixedFormatTests(unittest.TestCase):
+    def test_plain_paragraphs_do_not_become_terms(self):
+        note = "#quiz\nRemember this\\\n\\\nReview it before the exam.\n\nOrdinary heading\n\nMore prose.\n"
+        terms, blocks = parse_markdown(note, "prose.md")
+        self.assertEqual((terms, blocks), ([], []))
+
     # Verify that mixed formats keep details tags and code.
     def test_mixed_formats_keep_details_tags_and_code(self):
         # Set code to 'def add(a, b):\n\treturn(a+b)\n'.
@@ -64,20 +69,14 @@ class MixedFormatTests(unittest.TestCase):
         # Use parse_markdown(note, 'mixed.md') to obtain (terms, (block,)).
         terms, (block,) = parse_markdown(note, "mixed.md")
         # Verify [row['term'] for row in terms] matches the list of values.
-        self.assertEqual([row["term"] for row in terms], [
-            "Mitochondria", "Golgi Apparatus", "Rough Endoplasmic Reticulum",  # Complete the inputs for self.assertEqual.
-            "Centrosome", "Function",  # Complete the inputs for self.assertEqual.
-        ])
+        self.assertEqual([row["term"] for row in terms], ["Mitochondria", "Golgi Apparatus", "Function"])
         # Verify [row['source_line'] for row in terms] matches [3, 6, 15, 21, 27].
-        self.assertEqual([row["source_line"] for row in terms], [3, 6, 15, 21, 27])
+        self.assertEqual([row["source_line"] for row in terms], [3, 6, 27])
         # Verify terms[1]['definition'] matches 'Organelle that packages proteins.'.
         self.assertEqual(terms[1]["definition"], "Organelle that packages proteins.")
         # Verify terms[1]['details'] matches ['Receives proteins.', 'Packages proteins into vesicles.'].
         self.assertEqual(terms[1]["details"], ["Receives proteins.", "Packages proteins into vesicles."])
-        # Verify terms[2]['details'] matches ['Covered with ribosomes.'].
-        self.assertEqual(terms[2]["details"], ["Covered with ribosomes."])
-        # Verify terms[3]['details'] matches ['Helps form the mitotic spindle.'].
-        self.assertEqual(terms[3]["details"], ["Helps form the mitotic spindle."])
+        self.assertNotIn("details", terms[2])
         # Verify terms[0]['tags'] matches ['Biology', 'Notes', 'Quiz', 'Project'].
         self.assertEqual(terms[0]["tags"], ["Biology", "Notes", "Quiz", "Project"])
         # Verify terms[-1]['tags'] matches ['Python', 'Notes'].

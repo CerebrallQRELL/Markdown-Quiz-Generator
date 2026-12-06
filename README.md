@@ -1,34 +1,47 @@
 # Markdown Quiz Generator
 
-Markdown Quiz Generator turns tagged Markdown definitions and Python examples into quizzes in Obsidian. The sidebar and inline exercises share one Docker backend for parsing, grading, mastery, scheduling, model generation and study history.
+Turn Markdown notes into multiple-choice quizzes and Python fill-in-the-blank practice inside Obsidian. The plugin keeps quiz history and study progress in a Docker backend, uses Ollama for local question generation, and runs Python answers in isolated containers.
 
-## Run with your own vault
+[![Watch the 54-second demo](media/demo-preview.png)](media/demo-video.mp4)
 
-Install Obsidian Desktop 1.11.5 or later. Extract the plugin release into your vault's `.obsidian/plugins` folder and enable **Markdown Quiz Generator**. To use this checkout, build the plugin and copy the four install files listed in the [Obsidian setup guide](docs/OBSIDIAN_SETUP.md).
+## Install
 
-For **Local Docker Desktop**, start Docker Desktop with Linux containers. Copy `.env.example` to `.env` and set `QUIZ_DESKTOP_CONTROL=true` to allow the plugin to start the provisioned backend. From the repository root run:
+Choose one release package. Each ZIP includes its own installation guide and the demo video. See the [installation overview](INSTALLATION.md) or [Releases](https://github.com/CerebrallQRELL/Markdown-Quiz-Generator/releases).
+
+| Package | Use it when | Guide |
+| --- | --- | --- |
+| Obsidian Plugin | You already have a backend, or want the plugin to initialize Local Docker. | [Install the plugin](deployment/plugin/INSTALL.md) |
+| Local Docker | Obsidian and Docker run on your computer. | [Set up Local Docker](deployment/local-docker/INSTALL.md) |
+| Server Docker | Obsidian runs on your computer; the backend runs on Linux or TrueNAS SCALE. | [Set up a server](deployment/server/INSTALL.md) |
+| Server Docker with Obsidian | You want to use Obsidian through a browser on the server. | [Set up browser Obsidian](deployment/server-with-obsidian/INSTALL.md) |
+
+## What it does
+
+- Builds quizzes from tagged term–definition notes and Python code blocks.
+- Generates multiple-choice questions with a local Ollama model.
+- Grades Python practice in a separate, isolated runner.
+- Saves quiz sessions, mastery, and review progress across restarts.
+
+## Build and test from source
+
+The plugin needs Node 24 and pnpm 11.25.0. The backend needs Python 3.13. Docker is needed for the full runtime.
 
 ```sh
-docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
-docker compose logs --tail 30 backend
+pnpm --dir obsidian_plugin install --frozen-lockfile
+pnpm --dir obsidian_plugin build
+pnpm --dir obsidian_plugin test
+python -m pip install -r requirements-dev.txt
+python -m unittest discover -s tests
 ```
 
-Select **Local Docker** in plugin settings and click **Connect**, then **Test Connection**. Start a quiz to sync the vault. Initial model downloads can take several minutes.
+Run `python scripts/package_release.py` after building the plugin to create local ZIPs in `dist/`.
 
-For **Remote Docker Server**, download [the raw Compose YAML](https://raw.githubusercontent.com/CerebrallQRELL/Markdown-Quiz-Generator/main/docker-compose.yml) directly from GitHub, or use the server ZIP from [GitHub Releases](https://github.com/CerebrallQRELL/Markdown-Quiz-Generator/releases). The Compose file pulls the API and runner from GHCR. The [deployment guide](deployment/DEPLOYMENT.md) covers Linux and TrueNAS installation, server login and backups.
+## Project layout
 
-## Try the sample vault
+- `obsidian_plugin/`: Obsidian interface and plugin tests.
+- `quiz_backend/`: API, quiz logic, storage, model integration, and runner.
+- `deployment/`: complete Compose files, installers, and package guides.
+- `media/`: demo video and preview image.
+- `scripts/` and `tests/`: packaging, smoke checks, and automated tests.
 
-To run Obsidian itself on a server and open it in a browser, install the [desktop Compose YAML](docker-compose.truenas-gui.yml). The [server instructions](deployment/DEPLOYMENT.md#run-obsidian-in-a-browser-on-the-server) cover the hostname, password and first model download.
-
-With Docker Desktop running, open **Start-Demo.cmd** on Windows. On macOS or Linux run `docker compose -f docker-compose.demo.yml up -d --remove-orphans`. Open [the sample desktop](http://localhost:3180). The bundled plugin signs in automatically. A laptop can use the same backend login and keep its own notes and progress. **Stop-Demo.cmd** stops the demo and preserves progress. See the [demo guide](docs/DEMO.md) for terminal quizzes and development options.
-
-Multiple-choice generation defaults to Qwen2.5 3B. Additional models can be installed in the plugin's generation settings. For coding practice, the selected model can vary a Python example and rank educational blanks. Each option can be enabled independently. Docker verifies the complete program and grades completed answers. Cached programs receive a fresh blank selection on each presentation. See [coding practice settings](docs/OBSIDIAN_SETUP.md#coding-practice) and the [generation pipeline](docs/ARCHITECTURE.md#coding-exercise-generation).
-
-## Verification
-
-GitHub Actions runs the Python and Obsidian plugin tests on pushes and pull requests. You can also run **Tests** manually from the **Actions** tab. The release workflow waits for these checks and the standalone Compose check before publishing images.
-
-Run `pnpm --dir obsidian_plugin build` and `pnpm --dir obsidian_plugin test` after installing plugin dependencies. Python tests live in `tests/`. Install development tools with `python -m pip install -r requirements-dev.txt` and run `python -m unittest discover -s tests`. Set `RUN_DOCKER_TESTS=1` with Docker available to include sandbox integration tests. Run `python scripts/smoke_http.py` for the HTTPS smoke test. The complete local test container is available with `docker compose -f docker-compose.yml -f docker-compose.dev.yml run --rm --build tests`.
-
-For the architecture changes, file inventory and verification limits, see the [1.4.0 refactor report](docs/DOCKER_REFACTOR.md).
+Released packages are versioned together. Keep the plugin and backend on matching releases when updating.

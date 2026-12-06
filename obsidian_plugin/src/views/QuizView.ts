@@ -35,6 +35,7 @@ export class QuizView extends ItemView {
   private alive = true;
   // Track connecting.
   private connecting = false;
+  private refreshRequested = false;
   // Track unsubscribe.
   private unsubscribe?: () => void;
   // Track dispose question.
@@ -130,7 +131,7 @@ export class QuizView extends ItemView {
   // Refresh.
   async refresh() {
     // Take this branch when this.connecting.
-    if (this.connecting) return;
+    if (this.connecting) { this.refreshRequested = true; return; }
     window.clearTimeout(this.healthPoll);
     // Call this.stopGenerationPolling.
     this.stopGenerationPolling(); this.generationRevision++; this.generationStatus = null;
@@ -148,7 +149,13 @@ export class QuizView extends ItemView {
       // Wait for Promise.all with [this.updateCount(), this.updateGenerationStatus()].
       await Promise.all([this.updateCount(), this.updateGenerationStatus()]);
     } catch (error) { this.error = errorMessage(error); this.health = null; }
-    finally { this.connecting = false; this.render(); this.scheduleHealthCheck(); }
+    finally {
+      this.connecting = false; this.render(); this.scheduleHealthCheck();
+      if (this.refreshRequested && this.alive) {
+        this.refreshRequested = false;
+        void this.refresh();
+      }
+    }
   }
 
   private scheduleHealthCheck() {
@@ -257,7 +264,8 @@ export class QuizView extends ItemView {
     if (message !== undefined) this.countMessage = message;
     else if (this.catalog) this.countMessage = '';
     // Take this branch when this.countEl.
-    if (this.countEl) this.countEl.textContent = this.countMessage || (this.catalog?.count ? `${this.catalog.count} questions available` : 'No questions match these filters.');
+    if (this.countEl) this.countEl.textContent = this.countMessage || (this.catalog?.count ? `${this.catalog.count} questions available`
+      : 'No questions match these filters. Add #quiz to notes you want to include, then Rescan vault.');
     // Take this branch when this.startButton.
     if (this.startButton) this.startButton.disabled = !this.catalog?.count || this.controller.busy || this.connecting;
     // Take this branch when this.statistics.

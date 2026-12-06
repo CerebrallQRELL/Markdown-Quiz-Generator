@@ -24,12 +24,11 @@ class PackagingTests(unittest.TestCase):
     def test_setup_guides_are_present_in_the_checkout(self):
         # Set project from Path(__file__).resolve().parents[1].
         project = Path(__file__).resolve().parents[1]
-        # Read each name from ('OBSIDIAN_SETUP.md', 'DEMO.md', 'ARCHITECTURE.md').
-        for name in ("OBSIDIAN_SETUP.md", "DEMO.md", "ARCHITECTURE.md"):
+        for name in ("INSTALLATION.md", "deployment/plugin/INSTALL.md"):
             # Keep self.subTest(guide=name) active for this block.
             with self.subTest(guide=name):
                 # Use (project / 'docs' / name).read_text(encoding='utf-8') to obtain guide.
-                guide = (project / "docs" / name).read_text(encoding="utf-8")
+                guide = (project / name).read_text(encoding="utf-8")
                 # Call assertTrue with guide.startswith('# ').
                 self.assertTrue(guide.startswith("# "))
 
@@ -50,7 +49,7 @@ class PackagingTests(unittest.TestCase):
             # Keep patch.object(package_release, 'ROOT', root), patch.object(package_release, 'SOURCE', frontend) active for this block.
             with patch.object(package_release, 'ROOT', root), patch.object(package_release, 'SOURCE', frontend):
                 # Keep assertRaisesRegex(…) active for this block.
-                with self.assertRaisesRegex(FileNotFoundError, r'Release inputs missing:.*OBSIDIAN_SETUP\.md'):
+                with self.assertRaisesRegex(FileNotFoundError, r'Release inputs missing:.*INSTALLATION\.md'):
                     # Package on package release.
                     package_release.package()
             # Call assertFalse with (root / 'dist').exists().
@@ -72,19 +71,33 @@ class PackagingTests(unittest.TestCase):
                 'main.py': '# launcher', 'scripts/run_multiple_choice.py': '# launcher',  # Supply main.py, scripts/run_multiple_choice.py.
                 'scripts/run_code_quiz.py': '# launcher', 'scripts/reset_json.py': '# launcher',  # Supply scripts/run_code_quiz.py, scripts/reset_json.py.
                 'requirements.txt': '', 'Dockerfile': '', '.dockerignore': '',  # Supply requirements.txt, Dockerfile, .dockerignore.
-                'docker-compose.yml': '', '.env.example': 'QUIZ_API_TOKEN=',  # Supply docker-compose.yml, .env.example.
-                'docker-compose.dev.yml': '', 'deployment/setup-server.sh': '',
+                'deployment/server/docker-compose.yml': '', 'deployment/server/.env.example': 'QUIZ_API_TOKEN=',
+                'deployment/local-docker/compose.local.yaml': '', 'deployment/local-docker/docker-compose.yml': '',
+                'deployment/local-docker/INSTALL.md': '# Local Docker',
+                'deployment/server/INSTALL.md': '# Server Docker', 'deployment/server/setup-server.sh': '',
+                'deployment/server-with-obsidian/docker-compose.yml': '',
+                'deployment/server-with-obsidian/.env.example': '',
+                'deployment/server-with-obsidian/configure-browser-vault.cjs': '',
+                'deployment/server-with-obsidian/INSTALL.md': '# Server with Obsidian',
                 'requirements-dev.txt': '', 'pyproject.toml': '',  # Supply requirements-dev.txt, pyproject.toml.
                 '.github/pull_request_template.md': '',  # Supply .github/pull_request_template.md.
-                'deployment/.env': 'QUIZ_API_TOKEN=private-test-value',  # Supply deployment/.env.
-                'deployment/.env.backup': 'QUIZ_API_TOKEN=private-test-value',  # Supply deployment/.env.backup.
+                'deployment/server/.env': 'QUIZ_API_TOKEN=private-test-value',  # Supply deployment/server/.env.
+                'deployment/server/.env.backup': 'QUIZ_API_TOKEN=private-test-value',  # Supply deployment/server/.env.backup.
                 'deployment/certs/ca.key': 'private-test-key',  # Supply deployment/certs/ca.key.
                 'deployment/local-token.txt': 'private-test-value',  # Supply deployment/local-token.txt.
-                'docker-compose.truenas-gui.yml': '', 'LICENSE': '', 'README.md': '', '.gitignore': '',  # Supply LICENSE, README.md, .gitignore.
-                'docs/OBSIDIAN_SETUP.md': '', 'docs/ARCHITECTURE.md': '',  # Supply docs/OBSIDIAN_SETUP.md, docs/ARCHITECTURE.md.
-                'docs/DEMO.md': '', 'docs/personal-notes.md': 'private-test-value',  # Supply docs/DEMO.md, docs/personal-notes.md.
+                'LICENSE': '', 'README.md': '', '.gitignore': '', 'INSTALLATION.md': '# Install',
+                'deployment/plugin/INSTALL.md': '# Plugin', 'media/demo-video.mp4': 'video',
+                'media/demo-preview.png': 'preview',
+                'docs/personal-notes.md': 'private-test-value',
                 'vault/example.md': '#quiz',  # Supply vault/example.md.
-                'deployment/install-local.ps1': '', 'deployment/DEPLOYMENT.md': '',  # Supply deployment/install-local.ps1, deployment/DEPLOYMENT.md.
+                'deployment/local-docker/install-local.ps1': '', 'deployment/server/DEPLOYMENT.md': '',  # Supply deployment/local-docker/install-local.ps1, deployment/server/DEPLOYMENT.md.
+                'deployment/local-docker/install-local.cmd': '',
+                'deployment/local-docker/install-local.sh': '',
+                'deployment/local-docker/configure-vault.cjs': '',
+                'deployment/images/Dockerfile.plugin': '',
+                'deployment/images/Dockerfile.plugin.dockerignore': '',
+                'deployment/images/Dockerfile': '', 'deployment/images/Dockerfile.dockerignore': '',
+                'deployment/images/bootstrap_server.py': '',
                 'quiz_backend/__init__.py': '', 'quiz_backend/api.py': '# API',  # Supply quiz_backend/__init__.py, quiz_backend/api.py.
                 'quiz_backend/notes/__init__.py': '',  # Supply quiz_backend/notes/__init__.py.
                 'quiz_backend/notes/parser.py': '# nested parser',  # Supply quiz_backend/notes/parser.py.
@@ -109,8 +122,8 @@ class PackagingTests(unittest.TestCase):
                 # Write content to path.
                 path.write_text(content, encoding='utf-8')
 
-            # Set installed from root / 'plugin/markdown-quiz-generator/backend'.
-            installed = root / 'plugin/markdown-quiz-generator/backend'
+            # Set installed from root / 'dist/plugin/markdown-quiz-generator/backend'.
+            installed = root / 'dist/plugin/markdown-quiz-generator/backend'
             # Set obsolete from installed / 'quiz_backend/engine.py'.
             obsolete = installed / 'quiz_backend/engine.py'
             # Call obsolete.parent.mkdir().
@@ -135,38 +148,65 @@ class PackagingTests(unittest.TestCase):
             self.assertEqual(saved.read_bytes(), b'{"study_progress":"preserve"}')
             # Verify (installed / 'quiz_backend/quiz/engine.py').read_text() matches '# nested engine'.
             self.assertFalse((installed / 'quiz_backend/quiz/engine.py').exists())
-            # Read each path from (root / 'dist').glob('*.zip').
-            for path in (root / 'dist').glob('*.zip'):
+            self.assertTrue((root / 'dist/plugin/markdown-quiz-generator-1.3.9.zip').is_file())
+            self.assertTrue((root / 'dist/local-docker/markdown-quiz-local-docker-1.3.9.zip').is_file())
+            self.assertTrue((root / 'dist/server-with-obsidian/markdown-quiz-server-with-obsidian-1.3.9.zip').is_file())
+            # Read each path from (root / 'dist').glob('*/*.zip').
+            for path in (root / 'dist').glob('*/*.zip'):
                 # Keep self.subTest(archive=path.name), ZipFile(path) active for this block.
                 with self.subTest(archive=path.name), ZipFile(path) as archive:
                     # Call assertIsNone with archive.testzip().
                     self.assertIsNone(archive.testzip())
                     # Call assertTrue with any(…).
-                    self.assertEqual('quiz_backend/quiz/engine.py' in archive.namelist(), '-source-' in path.name)
+                    self.assertEqual('quiz_backend/quiz/engine.py' in archive.namelist(),
+                                     '-source-' in path.name or '-local-docker-' in path.name or
+                                     '-server-' in path.name)
                     # Call assertFalse with any(('/data/' in name for name in archive.namelist())).
                     self.assertFalse(any('/data/' in name for name in archive.namelist()))
                     # Call assertFalse with any(…).
                     self.assertFalse(any(name.endswith(('.key', '/.env', '/.env.backup')) for name in archive.namelist()))
                     # Call assertFalse with any(…).
                     self.assertFalse(any(name.endswith(('/local-token.txt', '/personal-notes.md', '/data.json')) for name in archive.namelist()))
-            # Keep ZipFile(root / 'dist/markdown-quiz-source-1.3.9.zip') active for this block.
-            with ZipFile(root / 'dist/markdown-quiz-source-1.3.9.zip') as archive:
+            # Keep ZipFile(root / 'dist/source-code/markdown-quiz-source-1.3.9.zip') active for this block.
+            with ZipFile(root / 'dist/source-code/markdown-quiz-source-1.3.9.zip') as archive:
                 # Call assertIn with 'obsidian_plugin/src/views/QuizView.ts'.
                 self.assertIn('obsidian_plugin/src/views/QuizView.ts', archive.namelist())
-                # Call assertIn with 'docs/ARCHITECTURE.md'.
-                self.assertIn('docs/ARCHITECTURE.md', archive.namelist())
-                # Call assertIn with 'docker-compose.yml'.
-                self.assertIn('docker-compose.yml', archive.namelist())
-            # Keep ZipFile(root / 'dist/markdown-quiz-backend-1.3.9.zip') active for this block.
-            with ZipFile(root / 'dist/markdown-quiz-server-1.3.9.zip') as archive:
+                self.assertIn('deployment/plugin/INSTALL.md', archive.namelist())
+                self.assertFalse(any(name.startswith('docs/') for name in archive.namelist()))
+                self.assertIn('deployment/server/docker-compose.yml', archive.namelist())
+                self.assertIn('deployment/local-docker/compose.local.yaml', archive.namelist())
+                self.assertIn('deployment/server/.env.example', archive.namelist())
+                self.assertIn('deployment/local-docker/install-local.cmd', archive.namelist())
+                self.assertIn('deployment/local-docker/install-local.ps1', archive.namelist())
+                self.assertIn('deployment/local-docker/install-local.sh', archive.namelist())
+                self.assertIn('deployment/local-docker/configure-vault.cjs', archive.namelist())
+                self.assertIn('deployment/images/Dockerfile.plugin', archive.namelist())
+                self.assertIn('deployment/images/Dockerfile.plugin.dockerignore', archive.namelist())
+                self.assertNotIn('docker-compose.yml', archive.namelist())
+            with ZipFile(root / 'dist/server-deployment/markdown-quiz-server-1.3.9.zip') as archive:
                 # Call assertIn with '.env.example'.
                 self.assertIn('.env.example', archive.namelist())
                 # Call assertIn with 'docker-compose.yml'.
                 self.assertIn('docker-compose.yml', archive.namelist())
-                self.assertEqual(set(archive.namelist()), {
-                    'docker-compose.yml', 'docker-compose.truenas-gui.yml', '.env.example', 'deployment/DEPLOYMENT.md',
-                    'deployment/setup-server.sh', 'LICENSE',
-                })
+                self.assertTrue({
+                    'docker-compose.yml', '.env.example', 'DEPLOYMENT.md', 'setup-server.sh', 'LICENSE',
+                    'INSTALL.md', 'demo-video.mp4',
+                }.issubset(set(archive.namelist())))
+                self.assertIn('deployment/images/Dockerfile', archive.namelist())
+                self.assertIn('quiz_backend/quiz/engine.py', archive.namelist())
+            with ZipFile(root / 'dist/plugin/markdown-quiz-generator-1.3.9.zip') as archive:
+                self.assertIn('markdown-quiz-generator/INSTALL.md', archive.namelist())
+                self.assertIn('markdown-quiz-generator/demo-video.mp4', archive.namelist())
+            with ZipFile(root / 'dist/local-docker/markdown-quiz-local-docker-1.3.9.zip') as archive:
+                self.assertIn('INSTALL.md', archive.namelist())
+                self.assertIn('deployment/local-docker/docker-compose.yml', archive.namelist())
+                self.assertIn('demo-video.mp4', archive.namelist())
+            with ZipFile(root / 'dist/server-with-obsidian/markdown-quiz-server-with-obsidian-1.3.9.zip') as archive:
+                self.assertIn('INSTALL.md', archive.namelist())
+                self.assertIn('docker-compose.yml', archive.namelist())
+                self.assertIn('plugin/main.js', archive.namelist())
+                self.assertIn('demo-video.mp4', archive.namelist())
+                self.assertIn('deployment/images/Dockerfile', archive.namelist())
 
 
 # Run the entry point when this file is launched directly.

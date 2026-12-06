@@ -5,7 +5,7 @@ import { renderLibrarySettings } from './librarySettings';
 // Import dependencies from ./modelPicker.
 import { renderModelPicker } from './modelPicker';
 // Import dependencies from obsidian.
-import { App, PluginSettingTab, Setting } from 'obsidian';
+import { App, type ButtonComponent, PluginSettingTab, Setting } from 'obsidian';
 // Import types from ../main.
 import type QuizPlugin from '../main';
 // Import types from ../types.
@@ -96,12 +96,14 @@ export class QuizSettingsTab extends PluginSettingTab {
       status.textContent = plugin.connectionStatus;
     };
     let polling = false;
+    let initializeButton: ButtonComponent | undefined;
     this.monitor = window.setInterval(async () => {
       if (plugin.connected && !polling) {
         polling = true;
         try { await plugin.testConnection(); } finally { polling = false; }
       }
       status.textContent = plugin.connectionStatus;
+      initializeButton?.setDisabled(plugin.initializingLocalBackend);
     }, 5000);
     new Setting(el).setName('Connection mode').addDropdown(dropdown =>
       dropdown.addOptions({local: 'Local Docker', server: 'Remote Docker Server'}).setValue(settings.connectionMode)
@@ -138,6 +140,18 @@ export class QuizSettingsTab extends PluginSettingTab {
         };
       });
     } else if (!plugin.dockerDesktop) {
+      new Setting(el).setName('Initialize local Docker')
+        .setDesc('Run the installer and connect this vault. The first run may ask for administrator access and download several GB of models.')
+        .addButton(button => {
+          initializeButton = button;
+          button.setButtonText('Initialize').setDisabled(plugin.initializingLocalBackend).onClick(async () => {
+            button.setDisabled(true);
+            const setup = plugin.initializeLocalBackend();
+            status.textContent = plugin.connectionStatus;
+            await run(() => setup);
+            if (status.isConnected) this.display();
+          });
+        });
       for (const [key, label] of [['autoStart', 'Start local backend on connect'], ['stopOnExit', 'Stop owned backend on exit']] as const)
         new Setting(el).setName(label).addToggle(toggle => toggle.setValue(settings[key]).onChange(async value => {
           settings[key] = value; await plugin.saveSettings(); await plugin.setShutdownPreference();

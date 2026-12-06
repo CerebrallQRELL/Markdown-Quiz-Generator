@@ -29,14 +29,15 @@ def main():
     parser.add_argument('--ai', action='store_true', help='Also request uncached Ollama distractors')
     # Use parser.parse_args() to obtain args.
     args = parser.parse_args()
+    compose = ['docker', 'compose', '-f', 'deployment/server/docker-compose.yml']
     # Keep TemporaryDirectory() active for this block.
     with TemporaryDirectory() as temporary:
         # Set ca from Path(temporary) / 'ca.crt'.
         ca = Path(temporary) / 'ca.crt'
         # Call subprocess.run with ['docker', 'compose', 'cp', 'backend:/certs/ca.crt', str(ca)].
-        subprocess.run(['docker', 'compose', 'cp', 'backend:/certs/ca.crt', str(ca)],
+        subprocess.run([*compose, 'cp', 'backend:/certs/ca.crt', str(ca)],
                        cwd=ROOT, check=True, capture_output=True, timeout=30)  # Supply cwd, check, capture_output, timeout.
-        output = subprocess.check_output(['docker', 'compose', 'exec', '-T', 'backend', 'python',
+        output = subprocess.check_output([*compose, 'exec', '-T', 'backend', 'python',
                                           '-m', 'quiz_backend.credentials', '--show-login'], cwd=ROOT, text=True, timeout=30)
         login = json.loads(output)
         token = base64.b64encode((login['username'] + ':' + login['password']).encode()).decode()

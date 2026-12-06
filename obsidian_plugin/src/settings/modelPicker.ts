@@ -59,6 +59,8 @@ export function renderModelPicker(host: HTMLElement, plugin: QuizPlugin, type: Q
   label.createSpan({text: title});
   // Initialize select from label.createEl('select', {attr: {'aria-label': title}}).
   const select = label.createEl('select', {attr: {'aria-label': title}});
+  const downloadSelected = box.createEl('button', {text: 'Download selected model', attr: {'aria-label': 'Download selected model'}});
+  downloadSelected.hidden = true;
   // Initialize status from box.createEl('small', {attr: {role: 'status'}}).
   const status = box.createEl('small', {attr: {role: 'status'}});
   // Initialize refresh from box.createEl('button', {text: 'Refresh models'}).
@@ -72,8 +74,10 @@ export function renderModelPicker(host: HTMLElement, plugin: QuizPlugin, type: Q
   const versionLabel = downloads.createEl('label', {cls: 'mq-field', text: versionTitle});
   const version = versionLabel.createEl('select', {attr: {'aria-label': versionTitle}});
   version.createEl('option', {value: '', text: 'Choose a download or enter a model name'});
+  const presets: string[] = [];
   for (const [size, disk] of [['1.5b', '986 MB'], ['3b', '1.9 GB'], ['7b', '4.7 GB']]) {
     const tag = `${family}:${size}`;
+    presets.push(tag);
     version.createEl('option', {value: tag, text: `${tag} (${disk})`});
   }
   // Initialize downloadLabel from downloads.createEl(…).
@@ -101,6 +105,8 @@ export function renderModelPicker(host: HTMLElement, plugin: QuizPlugin, type: Q
   let selected = modelFor(plugin.settings, type) || '';
   // Initialize installed from [].
   let installed: string[] = [];
+  let modelListLoaded = false;
+  let pendingModel = '';
   // Initialize loading from false.
   let loading = false;
   // Initialize revision from 0.
@@ -142,7 +148,9 @@ export function renderModelPicker(host: HTMLElement, plugin: QuizPlugin, type: Q
     // Update downloads.hidden.
     downloads.hidden = apiMode();
     // Update select.disabled.
-    select.disabled = !installed.length && !apiModels().length;
+    select.disabled = !modelListLoaded && !apiModels().length;
+    downloadSelected.hidden = apiMode() || !pendingModel || !modelListLoaded;
+    downloadSelected.disabled = disabled;
     // Update refresh.disabled.
     refresh.disabled = disabled || loading;
     // Update downloadName.disabled.
@@ -158,13 +166,20 @@ export function renderModelPicker(host: HTMLElement, plugin: QuizPlugin, type: Q
   function renderOptions() {
     // Clear the contents of select.
     select.empty();
-    // Keep a missing preference visible as a prompt without offering it as a selectable model.
-    if (!installed.includes(selected)) {
+    if (!modelListLoaded || (!selected && !apiMode())) {
       select.createEl('option', {value: '', text: 'Choose an installed model'}).disabled = true;
     }
-    for (const model of installed) select.createEl('option', {value: model, text: model});
+    for (const model of installed) select.createEl('option', {value: model, text: `${model} · Installed`});
+    if (modelListLoaded) {
+      const missing = [selected, ...presets].filter(model => model && !installed.includes(model));
+      for (const model of new Set(missing)) {
+        select.createEl('option', {value: model, text: `${model} · Not installed`});
+      }
+    }
     for (const name of apiModels()) select.createEl('option', {value: 'api::' + name, text: 'API · ' + name});
-    select.value = apiMode() ? 'api::' + (coding ? plugin.settings.codingApiModel : plugin.settings.apiModel) : installed.includes(selected) ? selected : '';
+    select.value = apiMode() ? 'api::' + (coding ? plugin.settings.codingApiModel : plugin.settings.apiModel)
+      : pendingModel || (modelListLoaded ? selected : '');
+    pendingModel = modelListLoaded && !apiMode() && select.value && !installed.includes(select.value) ? select.value : '';
     // Remove installed presets from the optional download list.
     for (const option of Array.from(version.options)) {
       option.hidden = installed.includes(option.value);
@@ -194,6 +209,7 @@ export function renderModelPicker(host: HTMLElement, plugin: QuizPlugin, type: Q
       if (requestRevision !== revision) return;
       // Update installed.
       installed = [...new Set(models)];
+      modelListLoaded = true;
       // Call renderOptions.
       renderOptions();
       // Update status.textContent.
@@ -204,6 +220,8 @@ export function renderModelPicker(host: HTMLElement, plugin: QuizPlugin, type: Q
       if (requestRevision !== revision) return;
       // Update status.textContent.
       installed = [];
+      modelListLoaded = false;
+      pendingModel = '';
       renderOptions();
       status.textContent = `Could not load Ollama models: ${errorMessage(error)} Start Ollama and refresh.`;
     } finally {
@@ -275,10 +293,12 @@ export function renderModelPicker(host: HTMLElement, plugin: QuizPlugin, type: Q
       if (!currentDownload(token) || apiMode()) return;
       // Update installed.
       installed = [...new Set(models)];
+      modelListLoaded = true;
       // Update selected.
       selected = installed.includes(job.model) ? job.model
         : installed.find(model => model === `${job.model}:latest`) || '';
       if (!selected) throw new Error('Ollama has not listed the downloaded model yet. Refresh models to check again.');
+      pendingModel = '';
       // Call setModelFor with plugin.settings.
       setModelFor(plugin.settings, type, selected);
       // Wait for plugin.saveSettings.
@@ -380,6 +400,7 @@ export function renderModelPicker(host: HTMLElement, plugin: QuizPlugin, type: Q
   // Handle 'change' events on select.
   select.addEventListener('change', () => {
     if (select.value.startsWith('api::') && apiModels().includes(select.value.slice(5))) {
+      pendingModel = '';
       const name = select.value.slice(5);
       if (coding) plugin.settings.codingApiModel = name;
       else {
@@ -391,7 +412,12 @@ export function renderModelPicker(host: HTMLElement, plugin: QuizPlugin, type: Q
       void plugin.saveSettings();
       return;
     }
-    if (!installed.includes(select.value)) return;
+    if (!installed.includes(select.value)) {
+      pendingModel = modelListLoaded ? select.value : '';
+      updateControls();
+      return;
+    }
+    pendingModel = '';
     if (coding) delete plugin.settings.codingApiModel;
     else plugin.settings.generationProvider = 'ollama';
     updateControls();
@@ -411,7 +437,20 @@ export function renderModelPicker(host: HTMLElement, plugin: QuizPlugin, type: Q
   });
   // Handle 'click' events on downloadButton.
   downloadButton.addEventListener('click', () => void startDownload());
+  downloadSelected.addEventListener('click', () => {
+    if (!pendingModel || downloading || apiMode()) return;
+    downloadName.value = pendingModel;
+    version.value = presets.includes(pendingModel) ? pendingModel : '';
+    downloads.open = true;
+    updateControls();
+    void startDownload();
+  });
   settingsHost.addEventListener('mq-api-models', renderOptions);
+  const onBackendConnected = () => {
+    if (!box.isConnected) { settingsHost.removeEventListener('mq-backend-connected', onBackendConnected); return; }
+    void load();
+  };
+  settingsHost.addEventListener('mq-backend-connected', onBackendConnected);
   // Call renderOptions.
   renderOptions();
   void load();

@@ -117,6 +117,14 @@ class PracticeTests(unittest.TestCase):
         self.settings = Settings()
         self.reference = Mock(return_value=RunResult(stdout="6\n", exit_code=0))
 
+    def test_short_print_has_one_practicable_blank(self):
+        code = "print('hello world')"
+        question = coding_instance({"original_code": code}, self.settings, "medium", self.reference,
+                                   options=dict(rank_blanks=False))
+        self.assertEqual(question["blank_code"], "print(<BLANK_1>)")
+        self.assertEqual(len(question["blanks"]), 1)
+        self.assertEqual(reconstruct(question, question["solutions"]), code)
+
     def test_difficulty_and_weight_influence_sampled_locations(self):
         code = "x = 3\nif x * 2 > 2:\n    print(x - 1)"
         candidates = blank_candidates(code)

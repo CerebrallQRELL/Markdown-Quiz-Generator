@@ -6,7 +6,7 @@ import { mountBlankEditor } from './CodeBlankEditor';
 /** Shared recovery controls for sidebar and inline sessions. */
 export function renderSessionError(host: HTMLElement, controller: SessionController, fallback = '', disabled = controller.busy): string {
   // Initialize message from controller.error || controller.state?.preparation_error || fallback.
-  const message = controller.error || controller.state?.preparation_error || fallback;
+  const message = controller.error || (controller.busy ? '' : controller.state?.preparation_error) || fallback;
   // Take this branch when !message.
   if (!message) return '';
   // Add a 'p' element to host.

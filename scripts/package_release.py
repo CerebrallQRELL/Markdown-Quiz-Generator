@@ -8,40 +8,27 @@ import shutil
 # Use ZipFile, ZIP_DEFLATED from zipfile.
 from zipfile import ZipFile, ZIP_DEFLATED
 
-# Take this branch when __package__.
-if __package__:
-    # Use DEMO_NOTES, package_demo from package_demo.
-    from .package_demo import DEMO_NOTES, package_demo
-else:  # Use the alternative path when the preceding condition does not apply.
-    # Use DEMO_NOTES, package_demo from package_demo.
-    from package_demo import DEMO_NOTES, package_demo
-
 # Set ROOT from Path(__file__).resolve().parents[1].
 ROOT = Path(__file__).resolve().parents[1]
 # Set SOURCE from ROOT / 'obsidian_plugin'.
 SOURCE = ROOT / 'obsidian_plugin'
 # Prepare SETUP_GUIDES for this operation.
-SETUP_GUIDES = ('docs/ARCHITECTURE.md', 'docs/DEMO.md', 'docs/OBSIDIAN_SETUP.md')
-# Prepare DEVELOPER_GUIDES for this operation.
-DEVELOPER_GUIDES = ('docs/DOCKER_REFACTOR.md', 'docs/REPOSITORY_AUDIT.md', 'docs/REFACTORING_PROGRESS.md', 'docs/SOURCE_INDEX.md')
+SETUP_GUIDES = ('INSTALLATION.md', 'deployment/plugin/INSTALL.md', 'deployment/local-docker/INSTALL.md',
+                'deployment/server/INSTALL.md', 'deployment/server-with-obsidian/INSTALL.md')
+VIDEO = 'media/demo-video.mp4'
+VIDEO_PREVIEW = 'media/demo-preview.png'
 # Prepare DEPLOYMENT_FILES for this operation.
 DEPLOYMENT_FILES = (
-    'DEPLOYMENT.md',  # Complete the inputs for DEPLOYMENT_FILES.
-    'Dockerfile',  # Complete the inputs for DEPLOYMENT_FILES.
-    'Dockerfile.demo',  # Complete the inputs for DEPLOYMENT_FILES.
-    'Dockerfile.tests',  # Complete the inputs for DEPLOYMENT_FILES.
-    'bootstrap_server.py',  # Complete the inputs for DEPLOYMENT_FILES.
-    'compose.runner.yaml', 'compose.ollama.yaml', 'compose.ollama-hardware.yaml',  # Complete the inputs for DEPLOYMENT_FILES.
-    'Dockerfile.dockerignore',
-    'demo.env.example',  # Complete the inputs for DEPLOYMENT_FILES.
-    'install-local.ps1',  # Complete the inputs for DEPLOYMENT_FILES.
-    'run_demo_backend.py',  # Complete the inputs for DEPLOYMENT_FILES.
-    'seed_demo.py',  # Complete the inputs for DEPLOYMENT_FILES.
-    'setup-server.sh', 'quiz-compose.cmd', 'quiz-compose.sh',  # Complete the inputs for DEPLOYMENT_FILES.
-    'start-demo.cmd',  # Complete the inputs for DEPLOYMENT_FILES.
-    'start-demo.ps1',  # Complete the inputs for DEPLOYMENT_FILES.
-    'stop-demo.cmd',  # Complete the inputs for DEPLOYMENT_FILES.
-    'watch_demo_plugin.mjs',  # Complete the inputs for DEPLOYMENT_FILES.
+    'local-docker/install-local.cmd', 'local-docker/install-local.ps1',
+    'local-docker/install-local.sh', 'local-docker/configure-vault.cjs', 'local-docker/compose.local.yaml',
+    'local-docker/docker-compose.yml', 'local-docker/INSTALL.md',
+    'plugin/INSTALL.md',
+    'server/DEPLOYMENT.md', 'server/.env.example', 'server/docker-compose.yml', 'server/INSTALL.md',
+    'server/setup-server.sh', 'server/compose.ollama-hardware.yaml',
+    'server-with-obsidian/.env.example', 'server-with-obsidian/docker-compose.yml',
+    'server-with-obsidian/configure-browser-vault.cjs', 'server-with-obsidian/INSTALL.md',
+    'images/Dockerfile', 'images/Dockerfile.dockerignore', 'images/bootstrap_server.py',
+    'images/Dockerfile.plugin', 'images/Dockerfile.plugin.dockerignore',
 )
 # Prepare PLUGIN_INSTALL_FILES for this operation.
 PLUGIN_INSTALL_FILES = ('main.js', 'manifest.json', 'styles.css', 'supervisor.cjs')
@@ -71,18 +58,23 @@ def package():
         # Report Value Error.
         raise ValueError('Unexpected plugin ID')
     # Catch stale documentation references or a missing plugin build before writing output.
-    required = [*(ROOT / name for name in SETUP_GUIDES), *(SOURCE / name for name in PLUGIN_INSTALL_FILES)]
+    required = [*(ROOT / name for name in SETUP_GUIDES), ROOT / VIDEO, ROOT / VIDEO_PREVIEW,
+                *(ROOT / name for name in ('deployment/images/Dockerfile',
+                                           'deployment/images/Dockerfile.dockerignore',
+                                           'deployment/images/bootstrap_server.py', 'vault/example.md')),
+                *(SOURCE / name for name in PLUGIN_INSTALL_FILES)]
     # Collect missing from required.
     missing = [str(path.relative_to(ROOT)) for path in required if not path.is_file()]
     # Take this branch when missing.
     if missing:
         # Report File Not Found Error.
         raise FileNotFoundError(f'Release inputs missing: {", ".join(missing)}')
-    # Set install from ROOT / 'plugin' / plugin_id.
-    install = ROOT / 'plugin' / plugin_id
+    output = ROOT / 'dist'
+    install = output / 'plugin' / plugin_id
     # Call install.mkdir().
     install.mkdir(parents=True, exist_ok=True)
-    # Read each name from PLUGIN_INSTALL_FILES.
+    for directory in ('local-docker', 'server-deployment', 'server-with-obsidian', 'source-code'):
+        (output / directory).mkdir(exist_ok=True)
     # Clean generated code from earlier staging runs while preserving legacy data for import.
     old = install / 'backend'
     previous = [old / 'backend.py']
@@ -94,69 +86,92 @@ def package():
     for name in PLUGIN_INSTALL_FILES:
         # Call shutil.copy2 with SOURCE / name.
         shutil.copy2(SOURCE / name, install / name)
+    shutil.copy2(ROOT / VIDEO, install / 'demo-video.mp4')
+    (install / 'INSTALL.md').write_text(
+        (ROOT / 'deployment/plugin/INSTALL.md').read_text(encoding='utf-8').replace(
+            '../../media/demo-video.mp4', 'demo-video.mp4'), encoding='utf-8')
     # Sort the items for python_files.
     python_files = sorted((ROOT / 'quiz_backend').rglob('*.py'))
-    # Prepare bundled for this operation.
-    output = ROOT / 'dist'
-    # Call output.mkdir().
-    output.mkdir(exist_ok=True)
+    build_files = [*python_files, *(ROOT / name for name in (
+        '.dockerignore', 'vault/example.md', 'deployment/images/Dockerfile',
+        'deployment/images/Dockerfile.dockerignore', 'deployment/images/bootstrap_server.py'))]
     # Collect plugin_entries from PLUGIN_INSTALL_FILES.
     plugin_entries = [(install / name, f'{plugin_id}/{name}') for name in PLUGIN_INSTALL_FILES]
-    # Collect installer_entries from ('install-local.ps1', 'DEPLOYMENT.md').
-    with ZipFile(output / f'{plugin_id}-{version}.zip', 'w', ZIP_DEFLATED) as archive:
+    with ZipFile(install.parent / f'{plugin_id}-{version}.zip', 'w', ZIP_DEFLATED) as archive:
         for path, target in plugin_entries:
             archive.write(path, target)
+        archive.write(install / 'INSTALL.md', f'{plugin_id}/INSTALL.md')
+        archive.write(install / 'demo-video.mp4', f'{plugin_id}/demo-video.mp4')
     backend_files = [*python_files, *(ROOT / name for name in SETUP_GUIDES),
                      ROOT / 'requirements.txt',  # Complete the inputs for backend_files.
-                     ROOT / '.dockerignore', ROOT / 'main.py', ROOT / 'deployment/DEPLOYMENT.md', ROOT / 'LICENSE',  # Complete the inputs for backend_files.
+                     ROOT / '.dockerignore', ROOT / 'main.py', ROOT / 'deployment/server/DEPLOYMENT.md', ROOT / 'LICENSE',  # Complete the inputs for backend_files.
                      ROOT / 'vault' / 'example.md']  # Complete the inputs for backend_files.
     # Keep ZipFile(output / f'markdown-quiz-backend-{version}.zip', 'w', ZIP_DEFLATED) active for this block.
     deployment_files = [ROOT / 'deployment' / name for name in DEPLOYMENT_FILES]
-    # Call deployment_files.extend with (ROOT / name for name in DEMO_NOTES).
-    deployment_files.extend(ROOT / name for name in DEMO_NOTES)
     # Collect deployment_files from deployment_files.
     deployment_files = [path for path in deployment_files if path.is_file()]
-    # Collect docker_files from the supplied literal.
-    server_files = [ROOT / name for name in ('docker-compose.yml', 'docker-compose.truenas-gui.yml', '.env.example',
-                                            'deployment/DEPLOYMENT.md', 'deployment/setup-server.sh', 'LICENSE')]
-    docker_files = [ROOT / name for name in ('docker-compose.yml', 'docker-compose.dev.yml', '.env.example',
-                                            'requirements-dev.txt', 'pyproject.toml')]
-    # Read each name from the supplied literal.
-    for name in ('docker-compose.demo.yml', 'docker-compose.demo.dev.yml', 'docker-compose.truenas.yml',
-                 'docker-compose.truenas-gui.yml', 'Start-Demo.cmd', 'Stop-Demo.cmd'):
-        # Take this branch when (ROOT / name).exists().
-        if (ROOT / name).exists():
-            # Append ROOT / name to docker_files.
-            docker_files.append(ROOT / name)
+    server_files = {
+        'deployment/server/docker-compose.yml': 'docker-compose.yml',
+        'deployment/server/.env.example': '.env.example',
+        'deployment/server/DEPLOYMENT.md': 'DEPLOYMENT.md',
+        'deployment/server/setup-server.sh': 'setup-server.sh',
+        'LICENSE': 'LICENSE',
+    }
     # Collect plugin_source from PLUGIN_SOURCE_FILES.
     plugin_source = [SOURCE / name for name in PLUGIN_SOURCE_FILES if (SOURCE / name).is_file()]
     # Update plugin source.
     plugin_source += [*sorted((SOURCE / 'src').rglob('*.ts')),
                       *sorted((SOURCE / 'tests').glob('*.ts')), *sorted((SOURCE / 'tests').glob('*.mjs')), *sorted((SOURCE / 'tests').glob('*.cjs'))]
     # Prepare shared_sources for this operation.
-    shared_sources = [*deployment_files, *docker_files, ROOT / 'README.md',
+    shared_sources = [*deployment_files, *(ROOT / name for name in ('requirements-dev.txt', 'pyproject.toml', 'README.md', VIDEO, VIDEO_PREVIEW)),
                       *sorted((ROOT / 'scripts').glob('*.py')), *sorted((ROOT / 'tests').rglob('*.py')),  # Complete the inputs for shared_sources.
                       *plugin_source]  # Complete the inputs for shared_sources.
     # Prepare source_files for this operation.
     source_files = [*backend_files, *shared_sources, ROOT / '.gitignore',
-                    *(ROOT / name for name in DEVELOPER_GUIDES if (ROOT / name).is_file()),  # Complete the inputs for source_files.
                     ROOT / '.github' / 'pull_request_template.md',  # Complete the inputs for source_files.
                     *sorted((ROOT / '.github' / 'workflows').glob('*.yml'))]  # Complete the inputs for source_files.
-    for bundle, paths in (('source', source_files), ('server', server_files)):
-        # Keep ZipFile(output / f'markdown-quiz-{bundle}-{version}.zip', 'w', ZIP_DEFLATED) active for this block.
-        with ZipFile(output / f'markdown-quiz-{bundle}-{version}.zip', 'w', ZIP_DEFLATED) as archive:
-            # Read each path from sorted(set(paths)).
-            for path in sorted(set(paths)):
-                # Write path to archive.
-                archive.write(path, path.relative_to(ROOT).as_posix())
+    with ZipFile(output / 'source-code' / f'markdown-quiz-source-{version}.zip', 'w', ZIP_DEFLATED) as archive:
+        for path in sorted(set(source_files)):
+            archive.write(path, path.relative_to(ROOT).as_posix())
+    local_files = [*backend_files, *deployment_files, *plugin_source,
+                   ROOT / '.dockerignore', ROOT / 'README.md', ROOT / 'INSTALLATION.md', ROOT / VIDEO, ROOT / VIDEO_PREVIEW]
+    with ZipFile(output / 'local-docker' / f'markdown-quiz-local-docker-{version}.zip', 'w', ZIP_DEFLATED) as archive:
+        for path in sorted(set(local_files)):
+            archive.write(path, path.relative_to(ROOT).as_posix())
+        archive.writestr('INSTALL.md', (ROOT / 'deployment/local-docker/INSTALL.md').read_text(encoding='utf-8').replace(
+            '../../media/demo-video.mp4', 'demo-video.mp4'))
+        archive.write(ROOT / VIDEO, 'demo-video.mp4')
+    with ZipFile(output / 'server-deployment' / f'markdown-quiz-server-{version}.zip', 'w', ZIP_DEFLATED) as archive:
+        for source, target in server_files.items():
+            archive.write(ROOT / source, target)
+        for path in build_files:
+            archive.write(path, path.relative_to(ROOT).as_posix())
+        archive.writestr('INSTALL.md', (ROOT / 'deployment/server/INSTALL.md').read_text(encoding='utf-8').replace(
+            '../../media/demo-video.mp4', 'demo-video.mp4'))
+        archive.write(ROOT / VIDEO, 'demo-video.mp4')
+    browser_files = {
+        'deployment/server-with-obsidian/docker-compose.yml': 'docker-compose.yml',
+        'deployment/server-with-obsidian/.env.example': '.env.example',
+        'deployment/server-with-obsidian/configure-browser-vault.cjs': 'configure-browser-vault.cjs',
+        'deployment/server-with-obsidian/INSTALL.md': 'INSTALL.md',
+        'LICENSE': 'LICENSE',
+    }
+    with ZipFile(output / 'server-with-obsidian' / f'markdown-quiz-server-with-obsidian-{version}.zip', 'w', ZIP_DEFLATED) as archive:
+        for source, target in browser_files.items():
+            if target == 'INSTALL.md':
+                archive.writestr(target, (ROOT / source).read_text(encoding='utf-8').replace(
+                    '../../media/demo-video.mp4', 'demo-video.mp4'))
+            else:
+                archive.write(ROOT / source, target)
+        for path in build_files:
+            archive.write(path, path.relative_to(ROOT).as_posix())
+        for name in PLUGIN_INSTALL_FILES:
+            archive.write(SOURCE / name, f'plugin/{name}')
+        archive.write(ROOT / VIDEO, 'demo-video.mp4')
     # Show f'Installable plugin: {install}' in the terminal.
     print(f'Installable plugin: {install}')
-    # Take this branch when (ROOT / 'docker-compose.demo.yml').exists().
-    if (ROOT / 'docker-compose.demo.yml').exists():
-        # Call package_demo with ROOT.
-        package_demo(ROOT)
-    # Read each path from sorted(output.glob(f'*-{version}.zip')).
-    for path in sorted(output.glob(f'*-{version}.zip')):
+    # Read each path from sorted(output.glob(f'*/*-{version}.zip')).
+    for path in sorted(output.glob(f'*/*-{version}.zip')):
         # Show path in the terminal.
         print(path)
 

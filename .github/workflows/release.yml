@@ -41,8 +41,8 @@ jobs:
         with:
           name: markdown-quiz-downloads
           path: |
-            dist/*.zip
-            plugin/markdown-quiz-generator/*
+            dist/*/*.zip
+            dist/plugin/markdown-quiz-generator/*
   publish-images:
     needs: build
     runs-on: ubuntu-latest
@@ -58,7 +58,7 @@ jobs:
           set -euo pipefail
           prefix="ghcr.io/${GITHUB_REPOSITORY,,}"
           tags=("sha-$GITHUB_SHA")
-          services=(backend runner demo)
+          services=(backend runner)
           if [[ "$GITHUB_REF" == refs/heads/testing ]]; then
             tags+=(testing)
           fi
@@ -69,11 +69,7 @@ jobs:
             fi
           fi
           for service in "${services[@]}"; do
-            build_options=(--file deployment/Dockerfile --target "$service")
-            if [[ "$service" == demo ]]; then
-              build_options=(--file deployment/Dockerfile.demo)
-            fi
-            docker build "${build_options[@]}" \
+            docker build --file deployment/images/Dockerfile --target "$service" \
               --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
               --label "org.opencontainers.image.revision=$GITHUB_SHA" \
               --tag "$prefix-$service:${tags[0]}" .
@@ -98,8 +94,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: markdown-quiz-downloads
+          path: dist
       - name: Publish tagged GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/*.zip plugin/markdown-quiz-generator/main.js plugin/markdown-quiz-generator/manifest.json plugin/markdown-quiz-generator/styles.css plugin/markdown-quiz-generator/supervisor.cjs --repo "$GITHUB_REPOSITORY" --generate-notes
+          gh release create "$GITHUB_REF_NAME" dist/*/*.zip dist/plugin/markdown-quiz-generator/main.js dist/plugin/markdown-quiz-generator/manifest.json dist/plugin/markdown-quiz-generator/styles.css dist/plugin/markdown-quiz-generator/supervisor.cjs --repo "$GITHUB_REPOSITORY" --generate-notes

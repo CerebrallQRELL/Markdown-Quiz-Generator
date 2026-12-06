@@ -518,6 +518,27 @@ document.body.append(view.contentEl);
 // Wait for view.onOpen.
 await view.onOpen();
 
+// A connection arriving during a failed pane refresh must queue another read.
+const paneHealth = fake.api.health;
+let releaseFailedRefresh!: () => void;
+const failedRefreshGate = new Promise<void>(resolve => { releaseFailedRefresh = resolve; });
+let paneHealthReads = 0;
+fake.api.health = async () => {
+  if (++paneHealthReads === 1) {
+    await failedRefreshGate;
+    throw new Error('Disconnected');
+  }
+  return paneHealth();
+};
+const failedRefresh = view.refresh();
+await view.refresh();
+releaseFailedRefresh();
+await failedRefresh;
+await new Promise<void>(resolve => window.setTimeout(resolve, 0));
+assert.equal(paneHealthReads, 2, 'A connection refresh is retried after the first refresh finishes');
+assert.ok(view.contentEl.textContent?.includes('2 questions available'));
+fake.api.health = paneHealth;
+
 // Initialize radios from the listed values.
 const radios = [...view.contentEl.querySelectorAll<HTMLInputElement>('input[type=radio]')];
 
@@ -822,11 +843,15 @@ remote.setEnabled(true);
   const plugin: any = new QuizPlugin();
   const saved = new Map<string, string>();
   const routes: string[] = [];
+  let paneRefreshes = 0;
   plugin.active = true;
   plugin.settings = {...defaults, connectionMode: 'server', backendUrl: 'https://nas.test:8765', vaultKey: 'study'};
   plugin.vaultPath = () => '/vault';
   plugin.app = {secretStorage: {getSecret: (k: string) => saved.get(k),
-    setSecret: (k: string, value: string) => saved.set(k, value)}, workspace: {detachLeavesOfType() {}}};
+    setSecret: (k: string, value: string) => saved.set(k, value)}, workspace: {
+      detachLeavesOfType() {},
+      getLeavesOfType: () => [{view: {refresh: () => { paneRefreshes++; }}}],
+    }};
   (globalThis as any).__quizRequest = async (req: any) => {
     assert.equal(new URL(req.url).origin, 'https://nas.test:8765');
     const route = new URL(req.url).pathname.slice('/api/v1'.length);
@@ -838,15 +863,59 @@ remote.setEnabled(true);
   plugin.serverPassword = 'server-login';
   await plugin.connectBackend();
   assert.equal(plugin.connected, true);
+  assert.equal(paneRefreshes, 1, 'Connecting refreshes an already open Quiz pane');
   plugin.disconnectBackend();
   await assert.rejects(plugin.api.tags(), /Disconnected/);
   await plugin.testConnection();
   assert.equal(plugin.connected, false);
   await plugin.connectBackend();
+  assert.equal(paneRefreshes, 2, 'Reconnecting refreshes tags and questions again');
   plugin.onunload();
   await assert.rejects(plugin.api.tags(), /Disconnected/);
   assert.deepEqual(routes, ['/vault/connect', '/health', '/health', '/vault/connect', '/health']);
   assert.equal(saved.size, 1);
+}
+{
+  const plugin: any = new QuizPlugin();
+  plugin.active = true;
+  let installs = 0, connections = 0;
+  let finish!: () => void;
+  (globalThis as any).__installLocal = (progress: (message: string) => void) => {
+    installs++;
+    progress('Preparing models');
+    return new Promise<void>(resolve => { finish = resolve; });
+  };
+  plugin.attachLocal = () => {};
+  plugin.prepareLocalClient = async () => {};
+  plugin.api.health = async () => { connections++; return {api_version: 1, ollama: true, sandbox: true}; };
+  const first = plugin.initializeLocalBackend();
+  assert.equal(plugin.initializeLocalBackend(), first);
+  assert.equal(plugin.connectionStatus, 'Preparing models');
+  assert.equal(connections, 0);
+  finish();
+  await first;
+  assert.equal(installs, 1);
+  assert.equal(plugin.connected, true);
+  assert.equal(connections, 1);
+
+  const pending = plugin.initializeLocalBackend();
+  plugin.disconnectBackend();
+  plugin.settings.connectionMode = 'server';
+  finish();
+  await pending;
+  assert.equal(plugin.connected, false);
+  assert.equal(connections, 1);
+  await assert.rejects(plugin.initializeLocalBackend(), /Local Docker/);
+  plugin.settings.connectionMode = 'local';
+  (globalThis as any).__installLocal = async () => { throw new Error('Restart required'); };
+  await assert.rejects(plugin.initializeLocalBackend(), /Restart required/);
+  assert.equal(plugin.connectionStatus, 'Restart required');
+  assert.equal(plugin.initializingLocalBackend, false);
+  assert.equal(connections, 1);
+  (globalThis as any).__installLocal = async () => {};
+  await plugin.initializeLocalBackend();
+  assert.equal(plugin.connected, true);
+  assert.equal(connections, 2);
 }
 // A delayed handshake must never use the token or response from a newer server.
 const scopedRequests: any[] = [];
@@ -1043,7 +1112,40 @@ await new Promise(resolve => setTimeout(resolve, 0));
 // Initialize modelSelect from modelHost.querySelector<HTMLSelectElement>('[aria-label="Multipl….
 const modelSelect = modelHost.querySelector<HTMLSelectElement>('[aria-label="Multiple Choice model"]')!;
 // Call assert.deepEqual with [...modelSelect.options].map(option => option.value).
-assert.deepEqual([...modelSelect.options].map(option => option.value), ['alpha', 'beta']);
+assert.deepEqual([...modelSelect.options].map(option => option.value),
+  ['alpha', 'beta', 'qwen2.5:1.5b', 'qwen2.5:3b', 'qwen2.5:7b']);
+assert.equal(modelSelect.options[0].textContent, 'alpha · Installed');
+assert.equal(modelSelect.options[2].textContent, 'qwen2.5:1.5b · Not installed');
+const selectedDownload = modelHost.querySelector<HTMLButtonElement>('[aria-label="Download selected model"]')!;
+for (const mode of ['local', 'server'] as const) {
+  const dockerHost = document.createElement('div'); document.body.append(dockerHost);
+  let ready = false;
+  const calls: string[] = [];
+  renderModelPicker(dockerHost, {settings: {connectionMode: mode, ollamaModel: 'qwen2.5:3b'},
+    saveSettings: async () => {}, api: {call: async (path: string, body?: {model: string}) => {
+      calls.push(path);
+      if (!ready) throw new Error('Connecting');
+      if (path === '/models') return {models: ['qwen2.5:3b']};
+      if (path === '/models/pull') return {download_id: 'job', model: body!.model, status: 'downloading',
+        message: 'Downloading', completed: 0, total: 100};
+      throw new Error('Unexpected request');
+    }}} as any);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  ready = true;
+  dockerHost.dispatchEvent(new Event('mq-backend-connected'));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const dockerSelect = dockerHost.querySelector<HTMLSelectElement>('[aria-label="Multiple Choice model"]')!;
+  assert.equal(dockerSelect.selectedOptions[0].textContent, 'qwen2.5:3b · Installed', `${mode} lists installed models`);
+  dockerSelect.value = 'qwen2.5:7b'; dockerSelect.dispatchEvent(new Event('change'));
+  dockerHost.querySelector<HTMLButtonElement>('[aria-label="Download selected model"]')!.click();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.ok(calls.includes('/models/pull'), `${mode} starts a model download`);
+  dockerHost.remove();
+}
+modelSelect.value = 'qwen2.5:1.5b'; modelSelect.dispatchEvent(new Event('change'));
+assert.equal(selectedDownload.hidden, false);
+assert.equal(modelPlugin.settings.quizModels, undefined, 'Unavailable models are not saved as a selection');
+assert.equal(selectedDownload.disabled, false);
 // Initialize generationSection from modelHost.querySelector<HTMLDetailsElement>('.mq-generation-sett….
 const generationSection = modelHost.querySelector<HTMLDetailsElement>('.mq-generation-settings')!;
 // Call assert.equal with generationSection.open.
@@ -1060,8 +1162,26 @@ assert.equal(modelPlugin.settings.collapsed['generation-multiple-choice'], false
 modelSelect.value = 'beta'; modelSelect.dispatchEvent(new Event('change'));
 // Call assert.equal with modelPlugin.settings.quizModels['multiple-choice'].
 assert.equal(modelPlugin.settings.quizModels['multiple-choice'], 'beta');
+assert.equal(selectedDownload.hidden, true);
 // Call assert.equal with modelPlugin.settings.ollamaModel.
 assert.equal(modelPlugin.settings.ollamaModel, 'alpha');
+const directDownloadHost = document.createElement('div'); document.body.append(directDownloadHost);
+const directDownloadCalls: Array<{path: string; body?: unknown}> = [];
+renderModelPicker(directDownloadHost, {...modelPlugin, settings: {ollamaModel: 'alpha'}, api: {
+  call: async (path: string, body?: unknown) => {
+    directDownloadCalls.push({path, body});
+    if (path === '/models') return {models: ['alpha']};
+    return new Promise(() => {});
+  }
+}} as any);
+await new Promise(resolve => setTimeout(resolve, 0));
+const directSelect = directDownloadHost.querySelector<HTMLSelectElement>('[aria-label="Multiple Choice model"]')!;
+directSelect.value = 'qwen2.5:7b'; directSelect.dispatchEvent(new Event('change'));
+directDownloadHost.querySelector<HTMLButtonElement>('[aria-label="Download selected model"]')!.click();
+await new Promise(resolve => setTimeout(resolve, 0));
+assert.ok(directDownloadHost.querySelector<HTMLDetailsElement>('.mq-model-download')!.open);
+assert.deepEqual(directDownloadCalls.at(-1), {path: '/models/pull', body: {model: 'qwen2.5:7b'}});
+directDownloadHost.remove();
 // Call [...modelHost.querySelectorAll('button')].find(b => b.textConten….
 const questionHost = document.createElement('div');
 renderRegeneration(questionHost, modelController);
@@ -1094,7 +1214,10 @@ assert.equal(offlineMultipleChoiceHost.querySelector('[aria-label="Ollama model 
 modelPlugin.api.call = async () => ({models: ['alpha']});
 [...offlineMultipleChoiceHost.querySelectorAll('button')].find(b => b.textContent === 'Refresh models')!.click();
 await new Promise(resolve => setTimeout(resolve, 0));
-assert.deepEqual([...offlineSelect.options].filter(option => !option.disabled).map(option => option.value), ['alpha']);
+assert.deepEqual([...offlineSelect.options].filter(option => !option.disabled).map(option => option.value),
+  ['alpha', 'beta', 'qwen2.5:1.5b', 'qwen2.5:3b', 'qwen2.5:7b']);
+assert.equal(offlineSelect.value, 'beta');
+assert.equal(offlineMultipleChoiceHost.querySelector<HTMLButtonElement>('[aria-label="Download selected model"]')!.hidden, false);
 assert.equal(modelPlugin.settings.quizModels['multiple-choice'], 'beta', 'Opening Settings preserves an unavailable saved preference');
 
 const menuRequests: any[] = [];
@@ -1133,8 +1256,9 @@ await new Promise(resolve => setTimeout(resolve, 0));
 // Initialize emptySelect from emptyHost.querySelector<HTMLSelectElement>('[aria-label="Multipl….
 const emptySelect = emptyHost.querySelector<HTMLSelectElement>('[aria-label="Multiple Choice model"]')!;
 // Call assert.equal with emptySelect.disabled.
-assert.equal(emptySelect.disabled, true);
-assert.equal([...emptySelect.options].filter(option => !option.disabled).length, 0);
+assert.equal(emptySelect.disabled, false);
+assert.equal([...emptySelect.options].filter(option => !option.disabled).length, 3);
+assert.ok(emptyHost.textContent!.includes('No installed models'));
 
 let finishModels: (value: unknown) => void = () => {};
 // Initialize switchingHost from document.createElement('div').
@@ -1313,6 +1437,18 @@ await new Promise(resolve => setTimeout(resolve, 0));
 assert.equal(regenerationFilters.regenerate_code, true);
 assert.deepEqual(regenerationFilters.tags, []);
 assert.deepEqual(regenerationFilters.exclude_tags, []);
+const missingModelHost = document.createElement('div'); document.body.append(missingModelHost);
+let missingModelStarts = 0;
+const missingModelPlugin: any = {...fake, settings: {...fake.settings, ollamaModel: 'qwen2.5-coder:3b',
+  codingModelVariations: true}, api: {call: async () => ({models: []})},
+  session: () => ({start: async () => { missingModelStarts++; }, subscribe: () => () => {}, state: null})};
+const disposeMissingModel = mountPractice(missingModelPlugin, missingModelHost, 'note.md', blocks[0]);
+await new Promise(resolve => setTimeout(resolve, 0));
+[...missingModelHost.querySelectorAll('button')].find(b => b.textContent === 'Start practice')!.click();
+await new Promise(resolve => setTimeout(resolve, 0));
+assert.equal(missingModelStarts, 0, 'Missing coding models block model dependent practice');
+assert.ok(missingModelHost.textContent!.includes('is not installed'));
+disposeMissingModel();
 // Call errorDispose.
 errorDispose();
 // Call console.log with 'Failed question exposes Skip and Retry without a rendered question.'.
@@ -1590,6 +1726,9 @@ await waitForModelDownload(() => downloadPlugin.settings.quizModels['multiple-ch
 assert.equal(downloadPlugin.settings.quizModels.coding, 'code-model', 'Downloading an MC model preserves the coding preference');
 // Call assert.equal with downloadHost.querySelector<HTMLSelectElement>('[aria-label="Mult….
 assert.equal(downloadHost.querySelector<HTMLSelectElement>('[aria-label="Multiple Choice model"]')!.value, 'bio-model:latest');
+assert.equal(downloadHost.querySelector<HTMLSelectElement>('[aria-label="Multiple Choice model"]')!.selectedOptions[0].textContent,
+  'bio-model:latest · Installed');
+assert.equal(downloadHost.querySelector<HTMLButtonElement>('[aria-label="Download selected model"]')!.hidden, true);
 // Call assert.ok with downloadHost.textContent!.includes('downloaded and selected').
 assert.ok(downloadHost.textContent!.includes('downloaded and selected'));
 // Call assert.equal with downloadButton.disabled.

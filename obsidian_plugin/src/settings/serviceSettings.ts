@@ -79,8 +79,6 @@ export function renderResetControls(host: HTMLElement, plugin: QuizPlugin) {
   const box = host.createEl('details');
   // Add a 'summary' element to box.
   box.createEl('summary', {text: 'Server, sandbox & Ollama'});
-  // Add a 'small' element to box.
-  box.createEl('small', {text: 'Reset server reloads this vault on the backend. Reset sandbox prepares a fresh test run with enabled libraries. Reset Ollama unloads the selected model; the next request loads it again. Study progress is kept.'});
   // Initialize status from box.createEl('p', {attr: {role: 'status'}}).
   const status = box.createEl('p', {attr: {role: 'status'}});
   // Initialize buttons from [].

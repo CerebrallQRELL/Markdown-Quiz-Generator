@@ -23,8 +23,29 @@ jobs:
         run: python -m pip install -r requirements-dev.txt
       - name: Lint Python
         run: python -m ruff check .
-      - name: Validate development Compose
-        run: docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile test config --quiet
+      - name: Validate Local Docker installation
+        run: |
+          sh -n deployment/local-docker/install-local.sh
+          docker compose -f deployment/server/docker-compose.yml -f deployment/local-docker/compose.local.yaml config --quiet
+          docker build -f deployment/images/Dockerfile.plugin -t markdown-quiz-plugin-installer:ci .
+          vault_config="$(mktemp -d)"
+          trap 'rm -rf "$vault_config"' EXIT
+          printf '["existing-plugin"]\n' > "$vault_config/community-plugins.json"
+          for run in 1 2; do
+            docker run --rm --network none --user "$(id -u):$(id -g)" -v "$vault_config:/vault" markdown-quiz-plugin-installer:ci
+          done
+          python - "$vault_config" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+
+          config = Path(sys.argv[1])
+          target = config / "plugins" / "markdown-quiz-generator"
+          assert (target / "main.js").is_file()
+          settings = json.loads((target / "data.json").read_text())
+          assert settings["connectionMode"] == "local" and settings["autoConnect"]
+          assert json.loads((config / "community-plugins.json").read_text()) == ["existing-plugin", "markdown-quiz-generator"]
+          PY
       - name: Run Python and Docker integration tests
         env:
           RUN_DOCKER_TESTS: '1'
@@ -42,10 +63,10 @@ jobs:
       - name: Validate a YAML-only installation
         run: |
           deployment_dir="$(mktemp -d)"
-          docker compose -f docker-compose.demo.yml config --format json > "$deployment_dir/local-gui.json"
-          cp docker-compose.yml docker-compose.truenas.yml docker-compose.truenas-gui.yml "$deployment_dir/"
+          cp deployment/server/docker-compose.yml "$deployment_dir/"
           cd "$deployment_dir"
-          QUIZ_IMAGE_TAG=ci-validation docker compose config --format json > resolved.json
+          QUIZ_IMAGE_TAG=ci-validation QUIZ_HOSTNAME=nas.example.org QUIZ_BIND_ADDRESS=192.0.2.3 QUIZ_HOST_PORT=8877 \
+            docker compose config --format json > resolved.json
           python3 - <<'PY'
           import json
           from pathlib import Path
@@ -55,39 +76,10 @@ jobs:
           for name in ("backend", "runner"):
               image = services[name]["image"]
               assert image.startswith("ghcr.io/") and image.endswith(f"-{name}:ci-validation"), image
-          PY
-          docker compose -f docker-compose.truenas.yml config --format json > truenas.json
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-
-          production = json.loads(Path("resolved.json").read_text())["services"]
-          truenas = json.loads(Path("truenas.json").read_text())["services"]
-          for name in ("backend", "runner"):
-              production[name]["image"] = production[name]["image"].removesuffix(":ci-validation") + ":testing"
-              production[name]["pull_policy"] = "always"
-          production["backend"]["ports"][0]["host_ip"] = "0.0.0.0"
-          production["backend"]["environment"]["QUIZ_HOSTNAME"] = "quiz.example.org"
-          for name in production.keys() & truenas.keys():
-              assert production[name] == truenas[name], f"TrueNAS service differs from production: {name}"
-          assert production.keys() == truenas.keys()
-          PY
-          OBSIDIAN_HOST=nas.example.org OBSIDIAN_PASSWORD=configuration-test \
-            docker compose -f docker-compose.truenas-gui.yml config --format json > gui.json
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-
-          services = json.loads(Path("gui.json").read_text())["services"]
-          local = json.loads(Path("local-gui.json").read_text())["services"]
-          for name in ("init", "backend", "runner", "obsidian"):
-              assert local[name]["image"] == services[name]["image"], name
-              assert "build" not in local[name], name
-          assert all("build" not in service for service in services.values())
-          assert services["init"]["image"] == services["backend"]["image"]
-          assert services["backend"]["image"].endswith("-demo:testing")
-          assert services["obsidian"]["network_mode"] == "service:backend"
-          assert {(s, p["target"]) for s, svc in services.items() for p in svc.get("ports", [])} == {("backend", 3001), ("backend", 8765)}
+          backend = services["backend"]
+          assert backend["environment"]["QUIZ_HOSTNAME"] == "nas.example.org"
+          assert backend["environment"]["QUIZ_PUBLIC_PORT"] == "8877"
+          assert {(p["host_ip"], p["target"], str(p["published"])) for p in backend["ports"]} == {("192.0.2.3", 8765, "8877")}
           PY
 
   obsidian-plugin:

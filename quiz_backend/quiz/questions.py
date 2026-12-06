@@ -14,6 +14,7 @@ from .bindings import Bindings
 from .blanks import (
     LEVELS,
     RANK_SCHEMA,
+    blank_byte_budget,
     blank_candidates,
     make_blanks,
     minimum_configuration,
@@ -615,7 +616,7 @@ def coding_instance(
             raise InvalidQuestionError("Supply program input before validating a model variation.")
         candidates = blank_candidates(code)
         try:
-            minimum_configuration(candidates, opts.min_blanks, len(code.encode()) * 0.55)
+            minimum_configuration(candidates, opts.min_blanks, blank_byte_budget(code.encode()))
         except ValueError as exc:
             raise InvalidQuestionError(str(exc)) from exc
         return dict(

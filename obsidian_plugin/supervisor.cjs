@@ -1,9 +1,27 @@
 /* Local IPC only. A socket is a lease and the OS releases it on renderer exit. */
 const net = require('node:net');
 const readline = require('node:readline');
+const {existsSync} = require('node:fs');
+const {homedir} = require('node:os');
+const {join} = require('node:path');
 const {execFile} = require('node:child_process');
 const {promisify} = require('node:util');
 const exec = promisify(execFile);
+
+function dockerCommand() {
+  const candidates = process.platform === 'win32'
+    ? [
+        [process.env.LOCALAPPDATA, 'Programs', 'DockerDesktop'],
+        [process.env.LOCALAPPDATA, 'Programs', 'Docker', 'Docker'],
+        [process.env.ProgramFiles, 'Docker', 'Docker']
+      ].filter(([base]) => base).map(parts => join(...parts, 'resources', 'bin', 'docker.exe'))
+    : process.platform === 'darwin'
+      ? [join(homedir(), '.docker', 'bin', 'docker'),
+          ...['/Applications', join(homedir(), 'Applications')]
+            .map(base => join(base, 'Docker.app', 'Contents', 'Resources', 'bin', 'docker'))]
+      : [];
+  return candidates.find(file => existsSync(file)) || 'docker';
+}
 
 class EngineOffline extends Error {
   constructor() { super('Docker Desktop’s Linux engine is offline. Click Start under Local backend.'); }
@@ -11,11 +29,12 @@ class EngineOffline extends Error {
 
 async function docker(...args) {
   const options = {windowsHide: true, timeout: 20000};
-  const {stdout: context} = await exec('docker', ['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'], options);
+  const cli = dockerCommand();
+  const {stdout: context} = await exec(cli, ['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'], options);
   const endpoint = context.trim();
   if (!/^(unix:\/\/\/|npipe:\/\/\/\/\.\/pipe\/)/.test(endpoint)) throw new Error('Select a local Docker Desktop context.');
   try {
-    return (await exec('docker', ['--host', endpoint, ...args], options)).stdout.trim();
+    return (await exec(cli, ['--host', endpoint, ...args], options)).stdout.trim();
   } catch (error) {
     if (args[0] === 'ps' && /system cannot find the file specified|no such file or directory|connection refused|cannot connect to the docker daemon/i.test(error.stderr)) {
       throw new EngineOffline();
@@ -26,7 +45,7 @@ async function docker(...args) {
 
 async function startDesktop() {
   try {
-    await exec('docker', ['desktop', 'start', '--timeout', '120'], {windowsHide: true, timeout: 130000});
+    await exec(dockerCommand(), ['desktop', 'start', '--timeout', '120'], {windowsHide: true, timeout: 130000});
   } catch {
     throw new Error('Docker Desktop could not start its Linux engine. Open Docker Desktop, wait for the engine to run, then click Start again.');
   }
@@ -37,7 +56,8 @@ async function backendId(run) {
     '--filter', 'label=com.docker.compose.project=markdown-quiz',
     '--filter', 'label=com.docker.compose.service=backend',
     '--filter', 'label=com.docker.compose.oneoff=False');
-  if (!/^[a-f0-9]{64}$/.test(id)) throw new Error('Provision one markdown-quiz backend with Docker Compose first.');
+  if (!id) throw new Error('Provision one markdown-quiz backend by clicking Initialize in the plugin settings.');
+  if (!/^[a-f0-9]{64}$/.test(id)) throw new Error('Expected exactly one backend in the markdown-quiz Docker Compose project.');
   return id;
 }
 
@@ -56,7 +76,7 @@ async function localClient(run = docker) {
   try {
     return JSON.parse(await run('exec', id, 'python', '-m', 'quiz_backend.credentials', '--show-login'));
   } catch {
-    throw new Error('Local credential setup failed. Rebuild the backend with docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build.');
+    throw new Error('Local credential setup failed. Rebuild the backend with docker compose -f deployment/server/docker-compose.yml -f deployment/local-docker/compose.local.yaml up -d --build.');
   }
 }
 

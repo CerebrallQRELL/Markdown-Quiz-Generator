@@ -13,7 +13,7 @@ const startServer = `
 import json, os, sys
 from pathlib import Path
 from unittest.mock import patch
-from deployment.bootstrap_server import prepare_security
+from deployment.images.bootstrap_server import prepare_security
 from quiz_backend.api import main
 from quiz_backend.credentials import Credentials
 
