@@ -91,6 +91,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: markdown-quiz-downloads
@@ -99,4 +100,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/*/*.zip dist/plugin/markdown-quiz-generator/main.js dist/plugin/markdown-quiz-generator/manifest.json dist/plugin/markdown-quiz-generator/styles.css dist/plugin/markdown-quiz-generator/supervisor.cjs --repo "$GITHUB_REPOSITORY" --generate-notes
+          cat > release-notes.md <<EOF
+          ## Installation downloads
+
+          Choose one package. Each ZIP includes its installation guide and demo video.
+
+          - **Obsidian Plugin:** markdown-quiz-generator-$GITHUB_REF_NAME.zip
+          - **Local Docker:** markdown-quiz-local-docker-$GITHUB_REF_NAME.zip
+          - **Server Docker:** markdown-quiz-server-$GITHUB_REF_NAME.zip
+          - **Server Docker with Obsidian:** markdown-quiz-server-with-obsidian-$GITHUB_REF_NAME.zip
+
+          See the [installation overview](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/INSTALLATION.md).
+          EOF
+          gh release create "$GITHUB_REF_NAME" \
+            "dist/plugin/markdown-quiz-generator-$GITHUB_REF_NAME.zip" \
+            "dist/local-docker/markdown-quiz-local-docker-$GITHUB_REF_NAME.zip" \
+            "dist/server-deployment/markdown-quiz-server-$GITHUB_REF_NAME.zip" \
+            "dist/server-with-obsidian/markdown-quiz-server-with-obsidian-$GITHUB_REF_NAME.zip" \
+            dist/plugin/markdown-quiz-generator/main.js \
+            dist/plugin/markdown-quiz-generator/manifest.json \
+            dist/plugin/markdown-quiz-generator/styles.css \
+            dist/plugin/markdown-quiz-generator/supervisor.cjs \
+            INSTALLATION.md \
+            --repo "$GITHUB_REPOSITORY" --title "Markdown Quiz Generator $GITHUB_REF_NAME" --notes-file release-notes.md
