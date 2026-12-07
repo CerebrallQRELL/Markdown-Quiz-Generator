@@ -1,7 +1,7 @@
 name: Build and release
 on:
   push:
-    branches: [testing]
+    branches: [main, testing]
     tags: ['[0-9]+.[0-9]+.[0-9]+', 'm4']
   workflow_dispatch:
 permissions:
@@ -84,6 +84,49 @@ jobs:
               docker push "$image:$tag"
             done
           done
+  deploy-production:
+    needs: publish-images
+    if: github.ref == 'refs/heads/main' && vars.PRODUCTION_SSH_TARGET != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: production
+    concurrency:
+      group: production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+      - name: Deploy the current main revision and smoke-test it
+        env:
+          SSH_TARGET: ${{ vars.PRODUCTION_SSH_TARGET }}
+          SSH_PORT: ${{ vars.PRODUCTION_SSH_PORT || '22' }}
+          DEPLOYMENT_DIR: ${{ vars.PRODUCTION_COMPOSE_DIR }}
+          SSH_KEY: ${{ secrets.PRODUCTION_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.PRODUCTION_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          main_ref=$(git ls-remote --exit-code origin refs/heads/main)
+          if [[ "${main_ref%%$'\t'*}" != "$GITHUB_SHA" ]]; then
+            echo 'Skipping a revision superseded on main.'
+            exit 0
+          fi
+          : "${DEPLOYMENT_DIR:?Set PRODUCTION_COMPOSE_DIR}"
+          : "${SSH_KEY:?Set PRODUCTION_SSH_KEY}"
+          : "${SSH_KNOWN_HOSTS:?Set PRODUCTION_SSH_KNOWN_HOSTS}"
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -f "$ssh_dir/key" "$ssh_dir/known_hosts"; rmdir "$ssh_dir"' EXIT
+          printf '%s\n' "$SSH_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          {
+            printf 'deployment_dir=%q\nrevision=%q\n' "$DEPLOYMENT_DIR" "$GITHUB_SHA"
+            printf '%s\n' 'smoke_test() {' "  docker compose exec -T backend python - <<'PY'"
+            cat scripts/smoke_deployed.py
+            printf '\nPY\n}\n'
+            cat scripts/deploy_server.sh
+          } | ssh -T -p "$SSH_PORT" -i "$ssh_dir/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$ssh_dir/known_hosts" \
+            -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -- "$SSH_TARGET" 'bash -se'
+
   release:
     needs: publish-images
     if: startsWith(github.ref, 'refs/tags/')

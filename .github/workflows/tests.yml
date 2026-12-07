@@ -31,7 +31,7 @@ jobs:
           vault_config="$(mktemp -d)"
           trap 'rm -rf "$vault_config"' EXIT
           printf '["existing-plugin"]\n' > "$vault_config/community-plugins.json"
-          for run in 1 2; do
+          for _ in 1 2; do
             docker run --rm --network none --user "$(id -u):$(id -g)" -v "$vault_config:/vault" markdown-quiz-plugin-installer:ci
           done
           python - "$vault_config" <<'PY'
@@ -46,12 +46,14 @@ jobs:
           assert settings["connectionMode"] == "local" and settings["autoConnect"]
           assert json.loads((config / "community-plugins.json").read_text()) == ["existing-plugin", "markdown-quiz-generator"]
           PY
-      - name: Run Python and Docker integration tests
+      - name: Run Python and Docker integration tests with coverage
         env:
           RUN_DOCKER_TESTS: '1'
         run: |
           docker pull python:3.13-alpine
-          python -m unittest discover -s tests -v
+          python -m coverage run -m unittest discover -s tests -v
+      - name: Enforce backend coverage minimum
+        run: python -m coverage report --show-missing
       - name: Smoke-test the Docker HTTPS API
         run: python scripts/smoke_http.py
 

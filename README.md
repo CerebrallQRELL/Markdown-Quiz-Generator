@@ -45,3 +45,5 @@ Run `python scripts/package_release.py` after building the plugin to create loca
 - `scripts/` and `tests/`: packaging, smoke checks, and automated tests.
 
 Released packages are versioned together. Keep the plugin and backend on matching releases when updating.
+
+See the [project documentation](https://github.com/CerebrallQRELL/Markdown-Quiz-Generator/tree/main/docs) for requirements, design, testing, and deployment.

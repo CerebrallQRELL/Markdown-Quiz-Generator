@@ -5,3 +5,10 @@ include = ["quiz_backend/**/*.py", "deployment/**/*.py", "scripts/*.py", "tests/
 [tool.ruff.lint]
 # Catch syntax errors and undefined names without reformatting existing code.
 select = ["E9", "F821", "F822", "F823"]
+
+[tool.coverage.run]
+source = ["quiz_backend"]
+
+[tool.coverage.report]
+fail_under = 80
+precision = 2

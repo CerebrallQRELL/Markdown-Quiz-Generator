@@ -125,7 +125,8 @@ def package():
                       *sorted((SOURCE / 'tests').glob('*.ts')), *sorted((SOURCE / 'tests').glob('*.mjs')), *sorted((SOURCE / 'tests').glob('*.cjs'))]
     # Prepare shared_sources for this operation.
     shared_sources = [*deployment_files, *(ROOT / name for name in ('requirements-dev.txt', 'pyproject.toml', 'README.md', VIDEO, VIDEO_PREVIEW)),
-                      *sorted((ROOT / 'scripts').glob('*.py')), *sorted((ROOT / 'tests').rglob('*.py')),  # Complete the inputs for shared_sources.
+                      *sorted((ROOT / 'scripts').glob('*.py')), *sorted((ROOT / 'scripts').glob('*.sh')),
+                      *sorted((ROOT / 'tests').rglob('*.py')),
                       *plugin_source]  # Complete the inputs for shared_sources.
     # Prepare source_files for this operation.
     source_files = [*backend_files, *shared_sources, ROOT / '.gitignore',
