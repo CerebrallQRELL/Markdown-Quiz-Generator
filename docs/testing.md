@@ -147,7 +147,6 @@ Acceptance testing was completed using the application. Testing focused on the u
 | Session recovery | Resume unfinished quizzes |
 | Plugin interface | Allow users to navigate quizzes and change settings |
 
-Formal user acceptance testing was completed. Individual participant feedback is not included in this report.
 
 ## Final Traceability Matrix
 
