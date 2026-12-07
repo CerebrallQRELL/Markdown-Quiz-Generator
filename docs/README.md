@@ -2,7 +2,6 @@
 
 Markdown Quiz Generator turns tagged Markdown notes and Python examples into practice questions in Obsidian. Students can take multiple-choice quizzes, complete Python blanks, review feedback, and resume saved sessions. The Python backend stores progress and grades answers.
 
-**Team:** Maxwell Chamberlain.\
 **Source:** [Markdown Quiz Generator](https://github.com/CerebrallQRELL/Markdown-Quiz-Generator).\
 **Live URL:** https://project.prismarinebrick.uk/
 
