@@ -9,7 +9,7 @@ Choose the download that matches how you want to run Markdown Quiz Generator. Al
 | Server Docker | Obsidian runs on your computer; the backend runs on Linux or TrueNAS. | [Server Docker installation](deployment/server/INSTALL.md) |
 | Server Docker with Obsidian | You want Obsidian itself in a browser on the server. | [Browser Obsidian installation](deployment/server-with-obsidian/INSTALL.md) |
 
-[![Watch the 54-second demo video](media/demo-preview.png)](media/demo-video.mp4)
+[![Watch the 54-second demo video](media/demo-preview.png)](https://cdn.jsdelivr.net/gh/CerebrallQRELL/Markdown-Quiz-Generator@1.4.1/media/demo-video.mp4)
 
 The video is also included in every ZIP.
 

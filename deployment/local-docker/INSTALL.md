@@ -1,6 +1,6 @@
 # Local Docker installation
 
-Use this when Obsidian and Docker run on the same desktop. You need a 64-bit Windows, macOS, or Linux computer, internet access for the first download, several GB of free disk space, and an existing Obsidian vault. The installer can install Docker and Obsidian on supported systems. [Watch the demo](../../media/demo-video.mp4).
+Use this when Obsidian and Docker run on the same desktop. You need a 64-bit Windows, macOS, or Linux computer, internet access for the first download, several GB of free disk space, and an existing Obsidian vault. The installer can install Docker and Obsidian on supported systems. [Watch the demo](https://cdn.jsdelivr.net/gh/CerebrallQRELL/Markdown-Quiz-Generator@1.4.1/media/demo-video.mp4).
 
 ## Install
 

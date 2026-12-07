@@ -16,6 +16,7 @@ SOURCE = ROOT / 'obsidian_plugin'
 SETUP_GUIDES = ('INSTALLATION.md', 'deployment/plugin/INSTALL.md', 'deployment/local-docker/INSTALL.md',
                 'deployment/server/INSTALL.md', 'deployment/server-with-obsidian/INSTALL.md')
 VIDEO = 'media/demo-video.mp4'
+VIDEO_URL = 'https://cdn.jsdelivr.net/gh/CerebrallQRELL/Markdown-Quiz-Generator@1.4.1/media/demo-video.mp4'
 VIDEO_PREVIEW = 'media/demo-preview.png'
 # Prepare DEPLOYMENT_FILES for this operation.
 DEPLOYMENT_FILES = (
@@ -89,7 +90,7 @@ def package():
     shutil.copy2(ROOT / VIDEO, install / 'demo-video.mp4')
     (install / 'INSTALL.md').write_text(
         (ROOT / 'deployment/plugin/INSTALL.md').read_text(encoding='utf-8').replace(
-            '../../media/demo-video.mp4', 'demo-video.mp4'), encoding='utf-8')
+            VIDEO_URL, 'demo-video.mp4'), encoding='utf-8')
     # Sort the items for python_files.
     python_files = sorted((ROOT / 'quiz_backend').rglob('*.py'))
     build_files = [*python_files, *(ROOT / name for name in (
@@ -139,7 +140,7 @@ def package():
         for path in sorted(set(local_files)):
             archive.write(path, path.relative_to(ROOT).as_posix())
         archive.writestr('INSTALL.md', (ROOT / 'deployment/local-docker/INSTALL.md').read_text(encoding='utf-8').replace(
-            '../../media/demo-video.mp4', 'demo-video.mp4'))
+            VIDEO_URL, 'demo-video.mp4'))
         archive.write(ROOT / VIDEO, 'demo-video.mp4')
     with ZipFile(output / 'server-deployment' / f'markdown-quiz-server-{version}.zip', 'w', ZIP_DEFLATED) as archive:
         for source, target in server_files.items():
@@ -147,7 +148,7 @@ def package():
         for path in build_files:
             archive.write(path, path.relative_to(ROOT).as_posix())
         archive.writestr('INSTALL.md', (ROOT / 'deployment/server/INSTALL.md').read_text(encoding='utf-8').replace(
-            '../../media/demo-video.mp4', 'demo-video.mp4'))
+            VIDEO_URL, 'demo-video.mp4'))
         archive.write(ROOT / VIDEO, 'demo-video.mp4')
     browser_files = {
         'deployment/server-with-obsidian/docker-compose.yml': 'docker-compose.yml',
@@ -160,7 +161,7 @@ def package():
         for source, target in browser_files.items():
             if target == 'INSTALL.md':
                 archive.writestr(target, (ROOT / source).read_text(encoding='utf-8').replace(
-                    '../../media/demo-video.mp4', 'demo-video.mp4'))
+                    VIDEO_URL, 'demo-video.mp4'))
             else:
                 archive.write(ROOT / source, target)
         for path in build_files:

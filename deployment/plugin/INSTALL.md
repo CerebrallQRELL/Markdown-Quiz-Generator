@@ -1,6 +1,6 @@
 # Install the Obsidian plugin
 
-Use Obsidian Desktop **1.11.5 or newer**. Download `markdown-quiz-generator-1.4.1.zip` from [GitHub Releases](https://github.com/CerebrallQRELL/Markdown-Quiz-Generator/releases), or use the local copy in `dist/plugin/`. [Watch the demo](../../media/demo-video.mp4).
+Use Obsidian Desktop **1.11.5 or newer**. Download `markdown-quiz-generator-1.4.1.zip` from [GitHub Releases](https://github.com/CerebrallQRELL/Markdown-Quiz-Generator/releases), or use the local copy in `dist/plugin/`. [Watch the demo](https://cdn.jsdelivr.net/gh/CerebrallQRELL/Markdown-Quiz-Generator@1.4.1/media/demo-video.mp4).
 
 1. Close Obsidian. Extract the ZIP. Copy its `markdown-quiz-generator` folder into `<your vault>/.obsidian/plugins/`. The resulting folder must contain `main.js`, `manifest.json`, `styles.css`, and `supervisor.cjs`. Keep any existing `data.json` when updating.
 2. Open the vault. Go to **Settings → Community plugins**. Turn off Restricted Mode if prompted, then enable **Markdown Quiz Generator**.

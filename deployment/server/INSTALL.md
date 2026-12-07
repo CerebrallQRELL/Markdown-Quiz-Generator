@@ -1,6 +1,6 @@
 # Server Docker
 
-[Watch the demo](../../media/demo-video.mp4)
+[Watch the demo](https://cdn.jsdelivr.net/gh/CerebrallQRELL/Markdown-Quiz-Generator@1.4.1/media/demo-video.mp4)
 
 ## What to change
 

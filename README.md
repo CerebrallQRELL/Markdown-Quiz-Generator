@@ -2,7 +2,7 @@
 
 Turn Markdown notes into multiple-choice quizzes and Python fill-in-the-blank practice inside Obsidian. The plugin keeps quiz history and study progress in a Docker backend, uses Ollama for local question generation, and runs Python answers in isolated containers.
 
-[![Watch the 54-second demo](media/demo-preview.png)](media/demo-video.mp4)
+[![Watch the 54-second demo](media/demo-preview.png)](https://cdn.jsdelivr.net/gh/CerebrallQRELL/Markdown-Quiz-Generator@1.4.1/media/demo-video.mp4)
 
 ## Install
 
