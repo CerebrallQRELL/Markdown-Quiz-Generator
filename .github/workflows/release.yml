@@ -13,14 +13,14 @@ jobs:
     needs: tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v5
         with:
           version: '11.25.0'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: '24'
       - name: Install plugin build dependencies
@@ -37,7 +37,7 @@ jobs:
             python -c "import json, os; assert os.environ['GITHUB_REF_NAME'] == 'm4' or json.load(open('obsidian_plugin/manifest.json'))['version'] == os.environ['GITHUB_REF_NAME'], 'Tag must match manifest version'"
           fi
           python scripts/package_release.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: markdown-quiz-downloads
           path: |
@@ -50,7 +50,7 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Build and publish container images
         env:
           GH_TOKEN: ${{ github.token }}
@@ -91,8 +91,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
         with:
           name: markdown-quiz-downloads
           path: dist
